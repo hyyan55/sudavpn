@@ -27,8 +27,10 @@ import java.util.regex.Pattern;
  *   the old connect-retry-max 1 made the core give up after a single
  *   transient failure, and no keepalive was set, so a silent mobile
  *   network stall killed the tunnel with no recovery. Now: ping
- *   every 10s, restart only after 180s of silence (long enough for
- *   mobile stalls, short enough to recover), persist-tun/persist-key
+ *   every 10s, restart after 60s of silence (v0.3.8: 180s left a
+ *   dead tunnel hanging too long on the user's phone; 60s with a
+ *   10s ping still tolerates brief mobile stalls and recovers
+ *   faster), persist-tun/persist-key
  *   across restarts, reneg-sec 3600 with a generous 120s hand-window
  *   and 3600s tran-window so hourly rekeying does not drop the
  *   tunnel, and NO connect-retry-max so the core keeps retrying;
@@ -176,7 +178,15 @@ final class OpenVpnConfigFactory {
         out.append("connect-retry 2 30\n");
         out.append("resolv-retry 30\n");
         out.append("ping 10\n");
-        out.append("ping-restart 180\n");
+        out.append("ping-restart 60\n");
+        // MTU safety on mobile paths (v0.3.8, tunnel dropped after
+        // 24s on the user's phone): both directives are supported
+        // by the OpenVPN3 core (mssfix is in its option list;
+        // tun-mtu is pushable/settable) and are client-side, so no
+        // SoftEther server support is needed. Served copies are
+        // stripped below so exactly one of each is present.
+        out.append("tun-mtu 1400\n");
+        out.append("mssfix 1350\n");
         out.append("persist-tun\n");
         out.append("persist-key\n");
         out.append("reneg-sec 3600\n");
@@ -200,7 +210,8 @@ final class OpenVpnConfigFactory {
                 "inactive", "persist-", "reneg-", "hand-window",
                 "tran-window", "tls-timeout", "explicit-exit-notify",
                 "redirect-gateway", "route-nopull", "dhcp-option",
-                "block-outside-dns"
+                "block-outside-dns", "mssfix", "tun-mtu",
+                "link-mtu", "fragment"
         };
         for (String d : dropped) {
             if (lowerTrimmed.startsWith(d)) return true;

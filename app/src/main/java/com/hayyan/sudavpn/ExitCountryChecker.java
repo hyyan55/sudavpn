@@ -19,6 +19,10 @@ import java.util.Locale;
  * a free no-key service (ipwho.is) which country the exit IP
  * appears in, through the tunnel, and show it on the home screen
  * with a calm note when it differs from the server country.
+ * v0.3.8: on the user's phone the ipwho.is check failed while
+ * connected (Japan public-vpn-196), so a second free no-key
+ * service (ip-api.com/json) is tried before giving up. Both are
+ * named in the disclosure; failure stays silent.
  *
  * Privacy: the request carries no user data; the service only
  * sees the tunnel exit IP, which is the point of the check. This
@@ -50,13 +54,24 @@ final class ExitCountryChecker {
     }
 
     private static Result checkBlocking() {
+        Result result = parse(fetch("https://ipwho.is/"));
+        if (result != null) return result;
+        // Fallback (v0.3.8): ipwho.is failed on the user's phone
+        // while connected; ip-api.com is free and keyless. Plain
+        // HTTP is its free endpoint; the reply is only a country
+        // code for our own exit IP, nothing sensitive is sent.
+        return parseIpApi(fetch(
+                "http://ip-api.com/json/?fields=status,country,countryCode,query"));
+    }
+
+    /** GET with short timeouts; null on any failure. */
+    private static String fetch(String url) {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL("https://ipwho.is/")
-                    .openConnection();
+            conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(5_000);
             conn.setReadTimeout(5_000);
-            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.6 (Android)");
+            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.8 (Android)");
             conn.setRequestProperty("Accept", "application/json");
             if (conn.getResponseCode() != 200) return null;
             StringBuilder body = new StringBuilder();
@@ -69,12 +84,26 @@ final class ExitCountryChecker {
                     if (body.length() > 16_384) break;
                 }
             }
-            return parse(body.toString());
+            return body.toString();
         } catch (Exception e) {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** ip-api.com shape: status/country/countryCode/query. */
+    static Result parseIpApi(String json) {
+        if (json == null || (!json.contains("\"status\":\"success\"")
+                && !json.contains("\"status\": \"success\""))) {
+            return null;
+        }
+        String code = field(json, "countryCode");
+        String name = field(json, "country");
+        String ip = field(json, "query");
+        if (code == null || code.length() != 2) return null;
+        return new Result(code.toUpperCase(Locale.ROOT),
+                name != null ? name : code, ip != null ? ip : "");
     }
 
     /** Minimal field extraction; no JSON dependency. Null if unusable. */

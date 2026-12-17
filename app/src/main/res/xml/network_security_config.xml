@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext is allowed ONLY for ip-api.com: its free endpoint is
+     HTTP-only (HTTPS is paid, returns 403), and it is the fallback
+     exit-country check (v0.3.8). The request sends nothing; the
+     reply is a country code for the tunnel exit IP. Everything
+     else stays HTTPS-only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">ip-api.com</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

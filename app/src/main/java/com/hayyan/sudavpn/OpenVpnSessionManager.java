@@ -21,7 +21,9 @@ import com.tim.openvpn.service.OpenVPNService;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -68,6 +70,14 @@ import java.util.Set;
  * the failover list, short growing backoff, capped rounds, waiting
  * for the network instead of burning attempts when offline. A manual
  * disconnect cancels everything and never auto-reconnects.
+ *
+ * Flap detection (v0.3.8): on the user's phone Japan
+ * public-vpn-196 connected, dropped after 24s, and reconnect
+ * returned to the same flapping server («يفصل ويتصل»). A server
+ * that drops twice in a row within 90s of connecting is skipped
+ * on reconnect in favour of the next same-country alternative
+ * (moved to the end of the list, last resort only); a stable
+ * 5-minute session resets its counter.
  */
 final class OpenVpnSessionManager {
     interface Listener {
@@ -103,6 +113,33 @@ final class OpenVpnSessionManager {
     private static final int MAX_RECONNECT_ROUNDS = 8;
     private static final long[] RECONNECT_BACKOFF_MS =
             {1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000};
+    /** Drop sooner than this after connecting counts as flapping. */
+    static final long FLAP_WINDOW_MS = 90_000;
+    /** Consecutive short drops before a server is skipped. */
+    static final int FLAP_LIMIT = 2;
+    /** A session at least this long resets the flap counter. */
+    static final long STABLE_RESET_MS = 300_000;
+
+    /** Pure flap-counter update; unit-testable off-device. */
+    static int flapCountAfter(int previous, long upMs) {
+        if (upMs >= STABLE_RESET_MS) return 0;
+        if (upMs < FLAP_WINDOW_MS) return previous + 1;
+        return previous;
+    }
+
+    static boolean isFlapping(int shortDrops) {
+        return shortDrops >= FLAP_LIMIT;
+    }
+
+    /** Index of the first candidate not flapping, or -1. */
+    static int firstNonFlappingIndex(List<String> keys,
+                                     Map<String, Integer> shortDrops) {
+        for (int i = 0; i < keys.size(); i++) {
+            Integer n = shortDrops.get(keys.get(i));
+            if (!isFlapping(n != null ? n : 0)) return i;
+        }
+        return -1;
+    }
     private static OpenVpnSessionManager instance;
 
     private final Context appContext;
@@ -121,6 +158,8 @@ final class OpenVpnSessionManager {
     private int reconnectRound;
     private int winnerIndex = -1;
     private long connectedSinceMs;
+    /** Consecutive short drops per server key (v0.3.8 flap skip). */
+    private final Map<String, Integer> shortDrops = new HashMap<>();
     private final Set<Network> underlyingNetworks = new HashSet<>();
     private boolean networkCallbackRegistered;
     /** Arabic name of the chosen country, for the failure message. */
@@ -248,12 +287,14 @@ final class OpenVpnSessionManager {
         reconnectRound = 0;
         winnerIndex = -1;
         connectedSinceMs = 0;
+        // Fresh user tap: every server gets a clean chance.
+        shortDrops.clear();
         registerNetworkCallback();
         candidates = new ArrayList<>(newCandidates);
         sawTimeout = false;
         sawEngineEnd = false;
         attemptLog = new StringBuilder();
-        attemptLog.append("SudaVPN ").append("0.3.7")
+        attemptLog.append("SudaVPN ").append("0.3.8")
                 .append(" — محاولة اتصال VPN Gate\n")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new Date()))
@@ -664,11 +705,30 @@ final class OpenVpnSessionManager {
         // Once only: DISCONNECTED+IDLE for one drop, or a network
         // event racing the engine end, must not double-schedule.
         if (reconnecting || state != ConnectionState.CONNECTED) return;
-        long upSecs = connectedSinceMs > 0
-                ? (System.currentTimeMillis() - connectedSinceMs) / 1000 : 0;
+        long upMs = connectedSinceMs > 0
+                ? System.currentTimeMillis() - connectedSinceMs : 0;
+        long upSecs = upMs / 1000;
         log("انقطع الاتصال فجأة بعد " + upSecs + " ث (" + cause + ") في "
                 + new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()));
         connectedSinceMs = 0;
+        if (winnerIndex >= 0 && winnerIndex < candidates.size()) {
+            Candidate droppedServer = candidates.get(winnerIndex);
+            String key = candidateKey(droppedServer);
+            Integer prev = shortDrops.get(key);
+            int count = flapCountAfter(prev != null ? prev : 0, upMs);
+            if (count == 0) {
+                shortDrops.remove(key);
+            } else {
+                shortDrops.put(key, count);
+            }
+            if (isFlapping(count)) {
+                log("  سيرفر متذبذب: " + droppedServer.label
+                        + " انقطع " + count
+                        + " مرات متتالية خلال أقل من 90 ثانية؛"
+                        + " سيُتخطى في إعادة الاتصال لصالح بديل"
+                        + " من نفس الدولة");
+            }
+        }
         dropped = true;
         if (!wantConnected || userStopped) {
             state = ConnectionState.DISCONNECTED;
@@ -707,6 +767,33 @@ final class OpenVpnSessionManager {
         // Winner first, then the rest of the failover list in order.
         if (winnerIndex > 0 && winnerIndex < candidates.size()) {
             candidates.add(0, candidates.remove(winnerIndex));
+            winnerIndex = 0;
+        }
+        // Flap skip (v0.3.8): never return first to a server that
+        // just dropped twice within 90s; move flapping servers to
+        // the end (last resort) and start at the next same-country
+        // alternative. If every candidate is flapping, keep order.
+        List<String> keys = new ArrayList<>();
+        for (Candidate c : candidates) keys.add(candidateKey(c));
+        int firstOk = firstNonFlappingIndex(keys, shortDrops);
+        if (firstOk > 0) {
+            log("  تخطي السيرفر المتذبذب " + candidates.get(0).label
+                    + "؛ البدء بـ" + candidates.get(firstOk).label
+                    + " من نفس الدولة");
+            List<Candidate> reordered = new ArrayList<>();
+            for (int i = 0; i < candidates.size(); i++) {
+                Integer n = shortDrops.get(keys.get(i));
+                if (!isFlapping(n != null ? n : 0)) {
+                    reordered.add(candidates.get(i));
+                }
+            }
+            for (int i = 0; i < candidates.size(); i++) {
+                Integer n = shortDrops.get(keys.get(i));
+                if (isFlapping(n != null ? n : 0)) {
+                    reordered.add(candidates.get(i));
+                }
+            }
+            candidates = reordered;
             winnerIndex = 0;
         }
         int start = 0;
@@ -811,6 +898,10 @@ final class OpenVpnSessionManager {
         }
         networkCallbackRegistered = false;
         underlyingNetworks.clear();
+    }
+
+    private static String candidateKey(Candidate c) {
+        return c.server != null ? c.server.host : c.label;
     }
 
     private void log(String line) {
