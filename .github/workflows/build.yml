@@ -34,7 +34,7 @@ jobs:
           python3 tools/generate_icons.py
           find app/src/main/res -name '*.png' | sort
 
-      - name: Build debug APK (v0.2.0 test build)
+      - name: Build debug APK (v0.3.0 test build)
         run: gradle --no-daemon assembleDebug
 
       - name: Collect and verify APK
@@ -42,33 +42,33 @@ jobs:
           mkdir -p dist
           APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
           echo "built: $APK"
-          cp "$APK" dist/SudaVPN-v0.2.0.apk
+          cp "$APK" dist/SudaVPN-v0.3.0.apk
           {
-            echo "SudaVPN v0.2.0 test build (debug-signed)"
-            echo "size_bytes=$(stat -c%s dist/SudaVPN-v0.2.0.apk)"
-            sha256sum dist/SudaVPN-v0.2.0.apk
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/SudaVPN-v0.2.0.apk
-            "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/SudaVPN-v0.2.0.apk | head -20
+            echo "SudaVPN v0.3.0 test build (debug-signed)"
+            echo "size_bytes=$(stat -c%s dist/SudaVPN-v0.3.0.apk)"
+            sha256sum dist/SudaVPN-v0.3.0.apk
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/SudaVPN-v0.3.0.apk
+            "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/SudaVPN-v0.3.0.apk | head -20
             echo "--- apk contents (icons/native/manifest) ---"
-            unzip -l dist/SudaVPN-v0.2.0.apk | grep -E 'mipmap|lib/|AndroidManifest|classes' || true
+            unzip -l dist/SudaVPN-v0.3.0.apk | grep -E 'mipmap|lib/|AndroidManifest|classes' || true
           } | tee dist/verification.txt
           cat dist/verification.txt >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SudaVPN-v0.2.0
+          name: SudaVPN-v0.3.0
           path: |
-            dist/SudaVPN-v0.2.0.apk
+            dist/SudaVPN-v0.3.0.apk
             dist/verification.txt
 
       - name: Publish APK as release asset
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.0
-          name: "SudaVPN v0.2.0 (test build, debug-signed)"
+          tag_name: v0.3.0
+          name: "SudaVPN v0.3.0 (test build, debug-signed)"
           body_path: dist/verification.txt
           files: |
-            dist/SudaVPN-v0.2.0.apk
+            dist/SudaVPN-v0.3.0.apk
             dist/verification.txt
 
       - name: Push APK to dist branch for retrieval
@@ -77,8 +77,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout --orphan dist-apk
           git rm -rf . > /dev/null 2>&1 || true
-          cp dist/SudaVPN-v0.2.0.apk ./SudaVPN-v0.2.0.apk
+          cp dist/SudaVPN-v0.3.0.apk ./SudaVPN-v0.3.0.apk
           cp dist/verification.txt ./verification.txt
-          git add -f SudaVPN-v0.2.0.apk verification.txt
-          git commit -m "SudaVPN v0.2.0 APK (CI build ${{ github.run_number }})"
+          git add -f SudaVPN-v0.3.0.apk verification.txt
+          git commit -m "SudaVPN v0.3.0 APK (CI build ${{ github.run_number }})"
           git push -f origin dist-apk
