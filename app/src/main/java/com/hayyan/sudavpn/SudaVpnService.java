@@ -21,6 +21,8 @@ import com.tim.openvpn.service.IOpenVPNService;
 
 import net.openvpn.ovpn3.ClientAPI_Event;
 import net.openvpn.ovpn3.ClientAPI_LogInfo;
+import net.openvpn.ovpn3.ClientAPI_ProvideCreds;
+import net.openvpn.ovpn3.ClientAPI_Status;
 import net.openvpn.ovpn3.ClientAPI_TransportStats;
 
 import java.net.InetAddress;
@@ -69,6 +71,8 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
     interface StateCallback {
         void onState(ConnectionState state);
         void onStopped();
+        /** Server rejected the login (AUTH_FAILED event). */
+        void onAuthFailed();
     }
 
     private static final String ACTION_START =
@@ -531,6 +535,42 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
             this.service = service;
         }
 
+        /**
+         * v0.4.1 root fix: the user's 19:41 engine log showed
+         * AUTH_FAILED right after PUSH_REQUEST on Romania opengw.
+         * The tim06 thread never calls provide_creds() (verified
+         * in the 1.1.3 bytecode: run() is setConfig()+connect()
+         * only), so the core relied solely on the inline
+         * <auth-user-pass> block. OpenVPN3's documented contract
+         * (ovpncli.hpp) is eval_config() then provide_creds()
+         * before connect(); setConfig() inside run() already did
+         * eval_config by the time connect() is invoked, so this
+         * override is exactly the documented injection point.
+         * VPN Gate's public credentials are sent both ways now:
+         * inline block in the config text AND provide_creds.
+         * Only the fact of sending is logged, never the values.
+         */
+        @Override
+        public ClientAPI_Status connect() {
+            try {
+                ClientAPI_ProvideCreds creds =
+                        new ClientAPI_ProvideCreds();
+                creds.setUsername("vpn");
+                creds.setPassword("vpn");
+                creds.setCachePassword(true);
+                ClientAPI_Status status = provide_creds(creds);
+                EngineLog.add("بيانات الاعتماد مرسلة للمحرك"
+                        + " (provide_creds قبل connect)"
+                        + (status != null && status.getError()
+                                ? " — حالة: " + status.getStatus()
+                                        + " " + status.getMessage()
+                                : " — قبلها المحرك"));
+            } catch (Exception e) {
+                EngineLog.add("provide_creds failed: " + e);
+            }
+            return super.connect();
+        }
+
         @Override
         public void log(ClientAPI_LogInfo info) {
             if (info != null) EngineLog.add(info.getText());
@@ -540,6 +580,10 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
         @Override
         public void event(ClientAPI_Event event) {
             if (event != null) {
+                if ("AUTH_FAILED".equals(event.getName())) {
+                    StateCallback cb = callback;
+                    if (cb != null) cb.onAuthFailed();
+                }
                 EngineLog.add("EVENT " + event.getName()
                         + (event.getInfo() != null
                                 && !event.getInfo().isEmpty()

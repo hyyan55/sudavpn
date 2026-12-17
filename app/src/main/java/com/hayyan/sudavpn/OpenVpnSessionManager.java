@@ -177,6 +177,10 @@ final class OpenVpnSessionManager {
     private int attemptProfile;
     private boolean attemptResolved;
     private boolean connectedHandled;
+    /** Engine reported AUTH_FAILED for the live attempt (v0.4.1). */
+    private boolean attemptAuthFailed;
+    /** Last resolved attempt failed on auth (failure message). */
+    private boolean lastFailureAuth;
     private Runnable timeoutRunnable;
     private Runnable silentRunnable;
     private Runnable failoverRunnable;
@@ -399,6 +403,7 @@ final class OpenVpnSessionManager {
         attemptProfile = profile;
         attemptResolved = false;
         connectedHandled = false;
+        attemptAuthFailed = false;
         int token = ++attemptToken;
         sawConnecting = false;
         attemptStartMs = System.currentTimeMillis();
@@ -427,6 +432,15 @@ final class OpenVpnSessionManager {
                 + " auth=" + config.getAuth());
         log("  routing=redirect-gateway def1 (كل الحركة عبر النفق)"
                 + " dns=1.1.1.1,8.8.8.8");
+        // Credentials proof without revealing values (v0.4.1):
+        // inline block verified in the exact text handed to the
+        // engine, and SudaVpnService also calls provide_creds()
+        // before connect() (logged by the engine thread itself).
+        log("  بيانات الاعتماد مرسلة: "
+                + (OpenVpnConfigFactory.hasEmbeddedCredentials(
+                        config.getConfiguration())
+                        ? "مضمّنة في الإعداد + provide_creds"
+                        : "تحذير: غير موجودة في الإعداد!"));
         state = ConnectionState.CONNECTING;
         // Own in-process service (v0.4.0): direct state callback,
         // captured engine log, forced tun routes. No AIDL binder,
@@ -489,6 +503,17 @@ final class OpenVpnSessionManager {
         attemptResolved = true;
         cancelPending();
         long secs = (System.currentTimeMillis() - attemptStartMs) / 1000;
+        if (attemptAuthFailed) {
+            // AUTH_FAILED (v0.4.1, Romania opengw on the user's
+            // phone): the server rejected the login, so a cipher
+            // profile retry on the same server is pointless —
+            // go straight to the next same-country server.
+            handshakeFailed = false;
+            lastFailureAuth = true;
+            reason = "رفض السيرفر الدخول (AUTH_FAILED)";
+        } else {
+            lastFailureAuth = false;
+        }
         log("  فشلت بعد " + secs + " ث: " + reason);
         SudaVpnService.stop(appContext);
         if (handshakeFailed
@@ -523,7 +548,9 @@ final class OpenVpnSessionManager {
         state = ConnectionState.DISCONNECTED;
         String country = targetCountryLabel.isEmpty()
                 ? "الدولة المختارة" : targetCountryLabel;
-        String arabic = "تعذّر الاتصال بسيرفرات " + country
+        String arabic = (lastFailureAuth
+                ? "رفض السيرفر الدخول. " : "")
+                + "تعذّر الاتصال بسيرفرات " + country
                 + " بعد تجربة " + candidates.size()
                 + " سيرفراً من نفس الدولة. لم نبدّل الدولة تلقائياً. "
                 + "جرّب سيرفراً آخر من القائمة أو حدّثها ثم أعد المحاولة."
@@ -533,7 +560,12 @@ final class OpenVpnSessionManager {
         attemptIndex = -1;
         notifyListener();
         if (listener != null) {
-            listener.onFailure(arabic, diagnosticsText());
+            // Short dialog (v0.4.1): Arabic reason + last engine
+            // line only. The full log stays in Settings/copy —
+            // v0.4.0 dumped all 100 lines into the dialog.
+            String last = EngineLog.lastLine();
+            listener.onFailure(arabic,
+                    last.isEmpty() ? "" : "آخر سطر من المحرك: " + last);
         }
     }
 
@@ -555,6 +587,13 @@ final class OpenVpnSessionManager {
                 public void onStopped() {
                     main.post(() -> onEngineState(
                             ConnectionState.DISCONNECTED));
+                }
+
+                @Override
+                public void onAuthFailed() {
+                    main.post(() -> {
+                        if (!attemptResolved) attemptAuthFailed = true;
+                    });
                 }
             };
 

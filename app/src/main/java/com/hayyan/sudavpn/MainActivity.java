@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
             @Override public void onFailure(String reason, String technical) {
                 SpannableString message = new SpannableString(
                         reason + "\n\n" + technical
-                                + "\nالتفاصيل محفوظة أيضاً في الإعدادات ← تشخيص آخر اتصال.");
+                                + "\nالسجل الكامل في الإعدادات ← تشخيص آخر اتصال.");
                 message.setSpan(new RelativeSizeSpan(0.78f),
                         reason.length(), message.length(),
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

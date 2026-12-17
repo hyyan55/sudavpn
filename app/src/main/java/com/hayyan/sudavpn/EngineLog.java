@@ -52,6 +52,11 @@ final class EngineLog {
         return out.toString().trim();
     }
 
+    /** Last captured line, for the short failure dialog (v0.4.1). */
+    static synchronized String lastLine() {
+        return LINES.isEmpty() ? "" : LINES.peekLast();
+    }
+
     static synchronized int size() {
         return LINES.size();
     }

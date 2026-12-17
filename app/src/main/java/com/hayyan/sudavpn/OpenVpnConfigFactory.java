@@ -232,6 +232,18 @@ final class OpenVpnConfigFactory {
         return out.toString();
     }
 
+    /**
+     * True when the normalized config handed to the engine really
+     * carries the embedded VPN Gate credentials block (v0.4.1:
+     * verified per attempt and unit-tested, after AUTH_FAILED on
+     * the user's phone showed credentials were the suspect).
+     */
+    static boolean hasEmbeddedCredentials(String configText) {
+        return configText != null
+                && configText.contains(
+                        "<auth-user-pass>\nvpn\nvpn\n</auth-user-pass>");
+    }
+
     private static boolean isDroppedDirective(String lowerTrimmed) {
         String[] dropped = {
                 "cipher ", "cipher\t", "data-ciphers", "keysize",
