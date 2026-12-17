@@ -1,47 +1,56 @@
 package com.hayyan.sudavpn;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Small programmatic UI helpers in the SudaVPN identity (Sudan flag colors on dark). */
+/**
+ * SudaVPN design system (v0.2.0 redesign).
+ * One calm dark surface, Sudan-flag colors used sparingly:
+ * green = connected / primary action, red = disconnect / warning only,
+ * white = text. No gradients, no glows, no emoji; vector icons only.
+ * Spacing on an 8dp grid, one corner radius family, ripple press states.
+ */
 final class Ui {
-    static final int BG = Color.parseColor("#080E0A");
-    static final int CARD = Color.parseColor("#101711");
-    static final int CARD_BORDER = Color.parseColor("#2A3A2E");
+    static final int BG = Color.parseColor("#0B0F0C");
+    static final int SURFACE = Color.parseColor("#121713");
+    static final int SURFACE_2 = Color.parseColor("#171E18");
+    static final int BORDER = Color.parseColor("#232B25");
+    static final int GREEN = Color.parseColor("#00A651");
+    static final int GREEN_DARK = Color.parseColor("#007A3D");
+    static final int GREEN_TINT = Color.parseColor("#0E2A1A");
     static final int RED = Color.parseColor("#D21034");
-    static final int GREEN = Color.parseColor("#00963C");
-    static final int GREEN_DARK = Color.parseColor("#007229");
-    static final int WHITE = Color.WHITE;
-    static final int MUTED = Color.parseColor("#B4BEB6");
+    static final int RED_TINT = Color.parseColor("#2E0E15");
+    static final int WHITE = Color.parseColor("#F2F5F2");
+    static final int MUTED = Color.parseColor("#9AA79D");
+    static final int FAINT = Color.parseColor("#67736A");
+
+    static final int CARD = SURFACE;
+    static final int CARD_BORDER = BORDER;
+
+    static final int NAV_HOME = 0;
+    static final int NAV_SERVERS = 1;
+    static final int NAV_PRICING = 2;
+    static final int NAV_SETTINGS = 3;
 
     private Ui() {}
 
     static int dp(Activity a, int v) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, a.getResources().getDisplayMetrics()));
-    }
-
-    static ScrollView scroll(Activity a, LinearLayout content) {
-        ScrollView s = new ScrollView(a);
-        s.setBackgroundColor(BG);
-        s.setFillViewport(true);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        int p = dp(a, 20);
-        content.setPadding(p, p, p, p);
-        s.addView(content, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return s;
     }
 
     static LinearLayout column(Activity a) {
@@ -51,12 +60,119 @@ final class Ui {
         return l;
     }
 
+    static LinearLayout row(Activity a) {
+        LinearLayout l = new LinearLayout(a);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    /** Full screen: top bar, scrolling content, optional bottom navigation. */
+    static View screen(Activity a, String title, boolean showBack, int navTab,
+                       LinearLayout content) {
+        LinearLayout root = column(a);
+        root.setBackgroundColor(BG);
+        root.addView(topBar(a, title, showBack));
+
+        ScrollView scroll = new ScrollView(a);
+        scroll.setFillViewport(true);
+        int p = dp(a, 20);
+        content.setPadding(p, dp(a, 8), p, dp(a, 24));
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        if (navTab >= 0) root.addView(bottomNav(a, navTab));
+        return root;
+    }
+
+    static View topBar(Activity a, String title, boolean showBack) {
+        LinearLayout bar = row(a);
+        bar.setPadding(dp(a, 16), dp(a, 14), dp(a, 16), dp(a, 10));
+        if (showBack) {
+            bar.addView(iconButton(a, R.drawable.ic_back, WHITE, v -> a.finish()));
+            spaceH(bar, a, 8);
+        } else {
+            ImageView logo = new ImageView(a);
+            logo.setImageResource(R.mipmap.ic_launcher);
+            int s = dp(a, 34);
+            bar.addView(logo, new LinearLayout.LayoutParams(s, s));
+            spaceH(bar, a, 10);
+        }
+        TextView t = text(a, title, 19, WHITE, true);
+        bar.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return bar;
+    }
+
+    static View bottomNav(Activity a, int selected) {
+        LinearLayout nav = row(a);
+        nav.setBackgroundColor(SURFACE);
+        nav.setPadding(dp(a, 8), dp(a, 6), dp(a, 8), dp(a, 10));
+        View line = new View(a);
+        line.setBackgroundColor(BORDER);
+        LinearLayout wrap = column(a);
+        wrap.addView(line, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(a, 1))));
+        wrap.addView(nav);
+
+        String[] labels = {"الرئيسية", "السيرفرات", "الباقات", "الإعدادات"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_server,
+                R.drawable.ic_tag, R.drawable.ic_settings};
+        Class<?>[] targets = {MainActivity.class, ServersActivity.class,
+                PricingActivity.class, SettingsActivity.class};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean active = idx == selected;
+            LinearLayout item = column(a);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(0, dp(a, 6), 0, dp(a, 2));
+            ImageView icon = new ImageView(a);
+            icon.setImageResource(icons[idx]);
+            icon.setColorFilter(active ? GREEN : FAINT);
+            int s = dp(a, 24);
+            item.addView(icon, new LinearLayout.LayoutParams(s, s));
+            TextView label = text(a, labels[idx], 12, active ? GREEN : FAINT, active);
+            label.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(a, 3);
+            item.addView(label, lp);
+            if (!active) {
+                item.setBackground(ripple(a, Color.TRANSPARENT, 12));
+                item.setOnClickListener(v -> {
+                    Intent intent = new Intent(a, targets[idx]);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    a.startActivity(intent);
+                    if (!(a instanceof MainActivity)) a.finish();
+                });
+            }
+            nav.addView(item, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        return wrap;
+    }
+
+    static GradientDrawable rounded(Activity a, int color, int radiusDp) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(a, radiusDp));
+        return bg;
+    }
+
+    static RippleDrawable ripple(Activity a, int bgColor, int radiusDp) {
+        return new RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#33FFFFFF")),
+                rounded(a, bgColor, radiusDp), null);
+    }
+
     static LinearLayout card(Activity a) {
         LinearLayout l = column(a);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
-        bg.setCornerRadius(dp(a, 18));
-        bg.setStroke(dp(a, 1), CARD_BORDER);
+        GradientDrawable bg = rounded(a, SURFACE, 16);
+        bg.setStroke(Math.max(1, dp(a, 1)), BORDER);
         l.setBackground(bg);
         int p = dp(a, 16);
         l.setPadding(p, p, p, p);
@@ -74,12 +190,22 @@ final class Ui {
         t.setTextColor(color);
         t.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         t.setTextDirection(View.TEXT_DIRECTION_RTL);
+        t.setLineSpacing(0, 1.15f);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
 
     static TextView centered(Activity a, String s, float sp, int color, boolean bold) {
         TextView t = text(a, s, sp, color, bold);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    /** Latin digits, fixed alignment for ping/speed values. */
+    static TextView number(Activity a, String s, float sp, int color, boolean bold) {
+        TextView t = text(a, s, sp, color, bold);
+        t.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        t.setTextDirection(View.TEXT_DIRECTION_LTR);
         t.setGravity(Gravity.CENTER);
         return t;
     }
@@ -91,20 +217,67 @@ final class Ui {
         b.setTextColor(textColor);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(bgColor);
-        bg.setCornerRadius(dp(a, 14));
-        b.setBackground(bg);
+        b.setBackground(ripple(a, bgColor, 14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 54));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 52));
         lp.topMargin = dp(a, 12);
         b.setLayoutParams(lp);
         return b;
     }
 
+    static Button primaryButton(Activity a, String s) {
+        return button(a, s, GREEN_DARK, Color.WHITE);
+    }
+
+    static Button secondaryButton(Activity a, String s) {
+        return button(a, s, SURFACE_2, WHITE);
+    }
+
+    static ImageView icon(Activity a, int res, int tint, int sizeDp) {
+        ImageView iv = new ImageView(a);
+        iv.setImageResource(res);
+        iv.setColorFilter(tint);
+        int s = dp(a, sizeDp);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+        return iv;
+    }
+
+    static View iconButton(Activity a, int res, int tint, View.OnClickListener click) {
+        ImageView iv = icon(a, res, tint, 24);
+        int pad = dp(a, 8);
+        iv.setPadding(pad, pad, pad, pad);
+        int s = dp(a, 40);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+        iv.setBackground(ripple(a, Color.TRANSPARENT, 20));
+        iv.setOnClickListener(click);
+        return iv;
+    }
+
+    /** Small clean badge, e.g. a country code. */
+    static TextView badge(Activity a, String s, int bgColor, int textColor) {
+        TextView t = number(a, s, 12, textColor, true);
+        t.setBackground(rounded(a, bgColor, 8));
+        t.setPadding(dp(a, 8), dp(a, 3), dp(a, 8), dp(a, 3));
+        return t;
+    }
+
+    static View divider(Activity a) {
+        View v = new View(a);
+        v.setBackgroundColor(BORDER);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(a, 1))));
+        return v;
+    }
+
     static void space(LinearLayout parent, Activity a, int heightDp) {
         View v = new View(a);
         v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(a, heightDp)));
+        parent.addView(v);
+    }
+
+    static void spaceH(LinearLayout parent, Activity a, int widthDp) {
+        View v = new View(a);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(a, widthDp), 1));
         parent.addView(v);
     }
 }

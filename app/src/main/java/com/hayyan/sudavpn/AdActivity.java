@@ -54,7 +54,7 @@ public class AdActivity extends Activity {
         topRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         TextView adLabel = Ui.text(this, "إعلان", 14, Ui.WHITE, true);
         GradientDrawable labelBg = new GradientDrawable();
-        labelBg.setColor(Ui.RED);
+        labelBg.setColor(Ui.SURFACE_2);
         labelBg.setCornerRadius(Ui.dp(this, 10));
         adLabel.setBackground(labelBg);
         adLabel.setPadding(Ui.dp(this, 12), Ui.dp(this, 3), Ui.dp(this, 12), Ui.dp(this, 3));
@@ -63,16 +63,16 @@ public class AdActivity extends Activity {
         topRow.addView(spacer, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button closeButton = new Button(this);
-        closeButton.setText("✕");
+        closeButton.setText("إغلاق");
         closeButton.setTextSize(18);
         closeButton.setTextColor(Ui.WHITE);
         closeButton.setAllCaps(false);
         GradientDrawable closeBg = new GradientDrawable();
-        closeBg.setShape(GradientDrawable.OVAL);
-        closeBg.setColor(Ui.CARD_BORDER);
+        closeBg.setCornerRadius(Ui.dp(this, 22));
+        closeBg.setColor(Ui.SURFACE_2);
         closeButton.setBackground(closeBg);
         int closeSize = Ui.dp(this, 44);
-        closeButton.setLayoutParams(new LinearLayout.LayoutParams(closeSize, closeSize));
+        closeButton.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 76), closeSize));
         closeButton.setOnClickListener(v -> closeEarly());
         topRow.addView(closeButton);
         root.addView(topRow);
@@ -81,8 +81,8 @@ public class AdActivity extends Activity {
         LinearLayout creative = Ui.card(this);
         creative.setGravity(Gravity.CENTER_HORIZONTAL);
         Ui.space(creative, this, 26);
-        creative.addView(Ui.centered(this, "أكاديمية بوصلة", 34, Ui.WHITE, true));
-        creative.addView(Ui.centered(this, "للذكاء الاصطناعي", 22, Ui.GREEN, true));
+        creative.addView(Ui.centered(this, "أكاديمية بوصلة", 30, Ui.WHITE, true));
+        creative.addView(Ui.centered(this, "للذكاء الاصطناعي", 20, Ui.MUTED, false));
         Ui.space(creative, this, 12);
         creative.addView(Ui.centered(this, "وجّه فكرتك نحو المستقبل", 19, Ui.MUTED, false));
         Ui.space(creative, this, 12);
@@ -104,7 +104,7 @@ public class AdActivity extends Activity {
         progress.setLayoutParams(barLp);
         root.addView(progress);
 
-        claimButton = Ui.button(this, "استلم +30MB", Ui.GREEN_DARK, Ui.WHITE);
+        claimButton = Ui.primaryButton(this, "استلم +30MB");
         claimButton.setEnabled(false);
         claimButton.setAlpha(0.5f);
         claimButton.setOnClickListener(v -> claimReward());
@@ -115,7 +115,7 @@ public class AdActivity extends Activity {
                 "إغلاق الإعلان قبل انتهاء العداد يعني عدم الحصول على المكافأة",
                 13, Ui.MUTED, false));
 
-        setContentView(Ui.scroll(this, root));
+        setContentView(Ui.screen(this, "إعلان", false, -1, root));
         updateCountdown();
         handler.postDelayed(tick, 1000L);
     }

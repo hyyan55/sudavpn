@@ -1,18 +1,18 @@
 package com.hayyan.sudavpn;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Typeface;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.VpnService;
 import android.os.Bundle;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -28,11 +28,16 @@ public class MainActivity extends Activity {
 
     private VpnSessionManager session;
     private TextView statusText;
-    private Button connectButton;
+    private TextView statusSubText;
+    private FrameLayout powerButton;
+    private ImageView powerIcon;
+    private TextView powerLabel;
+    private ObjectAnimator pulse;
     private TextView quotaText;
     private TextView quotaSubText;
     private ProgressBar quotaBar;
-    private TextView configStatusText;
+    private TextView sourceText;
+    private TextView freeServerText;
     private Button adButton;
 
     @Override
@@ -59,151 +64,153 @@ public class MainActivity extends Activity {
     private void buildUi() {
         LinearLayout root = Ui.column(this);
 
-        // Header: icon + SudaVPN wordmark
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        header.setGravity(Gravity.CENTER);
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.mipmap.ic_launcher);
-        int logoSize = Ui.dp(this, 56);
-        header.addView(logo, new LinearLayout.LayoutParams(logoSize, logoSize));
-        TextView wordmark = new TextView(this);
-        SpannableString name = new SpannableString("SudaVPN");
-        name.setSpan(new ForegroundColorSpan(Ui.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        name.setSpan(new ForegroundColorSpan(Ui.RED), 4, 7, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        wordmark.setText(name);
-        wordmark.setTextSize(34);
-        wordmark.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wp.leftMargin = Ui.dp(this, 12);
-        header.addView(wordmark, wp);
-        root.addView(header);
-
-        Ui.space(root, this, 10);
-        statusText = Ui.centered(this, "غير متصل", 20, Ui.MUTED, true);
+        Ui.space(root, this, 16);
+        statusText = Ui.centered(this, "غير متصل", 28, Ui.WHITE, true);
         root.addView(statusText);
+        Ui.space(root, this, 4);
+        statusSubText = Ui.centered(this, "اتصالك غير محمي الآن", 14, Ui.MUTED, false);
+        root.addView(statusSubText);
 
-        // Big connect button
-        Ui.space(root, this, 18);
-        connectButton = new Button(this);
-        connectButton.setText("اتصال");
-        connectButton.setTextSize(24);
-        connectButton.setTextColor(Ui.WHITE);
-        connectButton.setTypeface(Typeface.DEFAULT_BOLD);
-        connectButton.setAllCaps(false);
-        int btnSize = Ui.dp(this, 168);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(btnSize, btnSize);
+        // Power button: the hero of the screen.
+        Ui.space(root, this, 32);
+        powerButton = new FrameLayout(this);
+        int size = Ui.dp(this, 176);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(size, size);
         bp.gravity = Gravity.CENTER_HORIZONTAL;
-        connectButton.setLayoutParams(bp);
-        connectButton.setOnClickListener(v -> onConnectClicked());
-        root.addView(connectButton);
+        powerButton.setLayoutParams(bp);
+        powerIcon = new ImageView(this);
+        powerIcon.setImageResource(R.drawable.ic_power);
+        int iconSize = Ui.dp(this, 64);
+        FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(iconSize, iconSize);
+        ip.gravity = Gravity.CENTER;
+        powerIcon.setLayoutParams(ip);
+        powerButton.addView(powerIcon);
+        powerButton.setOnClickListener(v -> onConnectClicked());
+        root.addView(powerButton);
+        Ui.space(root, this, 14);
+        powerLabel = Ui.centered(this, "اضغط للاتصال", 15, Ui.MUTED, false);
+        root.addView(powerLabel);
 
-        // Quota card
+        // Free servers entry (VPN Gate).
+        LinearLayout freeCard = Ui.card(this);
+        LinearLayout freeRow = Ui.row(this);
+        freeRow.addView(Ui.icon(this, R.drawable.ic_globe, Ui.GREEN, 26));
+        Ui.spaceH(freeRow, this, 12);
+        LinearLayout freeTexts = Ui.column(this);
+        freeTexts.addView(Ui.text(this, "سيرفرات مجانية — VPN Gate", 16, Ui.WHITE, true));
+        freeServerText = Ui.text(this, "", 13, Ui.MUTED, false);
+        freeTexts.addView(freeServerText);
+        freeRow.addView(freeTexts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        freeRow.addView(Ui.icon(this, R.drawable.ic_chevron, Ui.FAINT, 20));
+        freeCard.addView(freeRow);
+        freeCard.setBackground(Ui.ripple(this, Ui.SURFACE, 16));
+        freeCard.setOnClickListener(v ->
+                startActivity(new Intent(this, ServersActivity.class)));
+        Ui.space(root, this, 20);
+        root.addView(freeCard);
+
+        // Own WireGuard config source.
+        LinearLayout ownCard = Ui.card(this);
+        LinearLayout ownRow = Ui.row(this);
+        ownRow.addView(Ui.icon(this, R.drawable.ic_lock, Ui.MUTED, 26));
+        Ui.spaceH(ownRow, this, 12);
+        LinearLayout ownTexts = Ui.column(this);
+        ownTexts.addView(Ui.text(this, "إعدادي الخاص (WireGuard)", 16, Ui.WHITE, true));
+        sourceText = Ui.text(this, "", 13, Ui.MUTED, false);
+        ownTexts.addView(sourceText);
+        ownRow.addView(ownTexts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ownRow.addView(Ui.icon(this, R.drawable.ic_chevron, Ui.FAINT, 20));
+        ownCard.addView(ownRow);
+        ownCard.setBackground(Ui.ripple(this, Ui.SURFACE, 16));
+        ownCard.setOnClickListener(v ->
+                startActivity(new Intent(this, ImportActivity.class)));
+        root.addView(ownCard);
+
+        // Quota.
         LinearLayout quotaCard = Ui.card(this);
-        quotaCard.addView(Ui.text(this, "حصتك المجانية اليوم", 16, Ui.MUTED, true));
-        quotaText = Ui.text(this, "", 30, Ui.WHITE, true);
-        quotaCard.addView(quotaText);
+        LinearLayout quotaRow = Ui.row(this);
+        quotaRow.addView(Ui.text(this, "حصتك المجانية اليوم", 14, Ui.MUTED, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        quotaText = Ui.number(this, "", 16, Ui.WHITE, true);
+        quotaRow.addView(quotaText);
+        quotaCard.addView(quotaRow);
         quotaBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         quotaBar.setMax(1000);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 10));
-        barLp.topMargin = Ui.dp(this, 8);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 6));
+        barLp.topMargin = Ui.dp(this, 12);
         quotaBar.setLayoutParams(barLp);
         quotaCard.addView(quotaBar);
-        quotaSubText = Ui.text(this, "", 14, Ui.MUTED, false);
+        quotaSubText = Ui.text(this, "", 13, Ui.FAINT, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = Ui.dp(this, 8);
+        subLp.topMargin = Ui.dp(this, 10);
         quotaSubText.setLayoutParams(subLp);
         quotaCard.addView(quotaSubText);
         root.addView(quotaCard);
 
-        adButton = Ui.button(this, "شاهد إعلان +30MB", Ui.GREEN_DARK, Ui.WHITE);
+        adButton = Ui.secondaryButton(this, "شاهد إعلان واحصل على +30MB");
         adButton.setOnClickListener(v -> onWatchAdClicked());
         root.addView(adButton);
 
-        // Connection source
-        Ui.space(root, this, 6);
-        root.addView(Ui.text(this, "مصدر الاتصال", 16, Ui.MUTED, true));
-
-        LinearLayout ownCard = Ui.card(this);
-        ownCard.addView(Ui.text(this, "إعدادي الخاص (WireGuard)", 18, Ui.WHITE, true));
-        configStatusText = Ui.text(this, "", 14, Ui.MUTED, false);
-        ownCard.addView(configStatusText);
-        Button importButton = Ui.button(this, "استيراد / تعديل الإعداد", Ui.CARD_BORDER, Ui.WHITE);
-        importButton.setOnClickListener(v ->
-                startActivity(new Intent(this, ImportActivity.class)));
-        ownCard.addView(importButton);
-        root.addView(ownCard);
-
-        LinearLayout serversCard = Ui.card(this);
-        serversCard.setAlpha(0.55f);
-        LinearLayout serversRow = new LinearLayout(this);
-        serversRow.setOrientation(LinearLayout.HORIZONTAL);
-        serversRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        TextView serversTitle = Ui.text(this, "سيرفرات SudaVPN", 18, Ui.WHITE, true);
-        serversRow.addView(serversTitle, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView soon = Ui.text(this, "قريباً", 14, Ui.WHITE, true);
-        GradientDrawable soonBg = new GradientDrawable();
-        soonBg.setColor(Ui.RED);
-        soonBg.setCornerRadius(Ui.dp(this, 10));
-        soon.setBackground(soonBg);
-        soon.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2));
-        serversRow.addView(soon);
-        serversCard.addView(serversRow);
-        serversCard.addView(Ui.text(this,
-                "سيرفراتنا الخاصة لم تُطلق بعد. في هذه النسخة التجريبية الاتصال يكون بإعدادك الخاص فقط.",
-                14, Ui.MUTED, false));
-        root.addView(serversCard);
-
-        Button pricingButton = Ui.button(this, "الباقات والأسعار", Ui.CARD_BORDER, Ui.WHITE);
-        pricingButton.setOnClickListener(v ->
-                startActivity(new Intent(this, PricingActivity.class)));
-        root.addView(pricingButton);
-
-        Ui.space(root, this, 16);
-        root.addView(Ui.centered(this,
-                "نسخة اختبار v0.1.0 — الحصة تُحسب محلياً في هذه النسخة، والإنفاذ النهائي سيكون من السيرفر",
-                12, Ui.MUTED, false));
-
-        setContentView(Ui.scroll(this, root));
+        setContentView(Ui.screen(this, "SudaVPN", false, Ui.NAV_HOME, root));
     }
 
     private void refresh() {
         boolean connected = session.isConnected();
         boolean connecting = session.isConnecting();
 
-        statusText.setText(connecting ? "جارٍ الاتصال…" : connected ? "متصل" : "غير متصل");
-        statusText.setTextColor(connected ? Ui.GREEN : Ui.MUTED);
+        statusText.setText(connecting ? "جارٍ الاتصال" : connected ? "متصل" : "غير متصل");
+        statusText.setTextColor(connected ? Ui.GREEN : Ui.WHITE);
+        statusSubText.setText(connecting ? "يتم إنشاء النفق المشفر…"
+                : connected ? "اتصالك يمر عبر النفق المشفر"
+                : "اتصالك غير محمي الآن");
+        powerLabel.setText(connecting ? "جارٍ الاتصال…"
+                : connected ? "اضغط لقطع الاتصال" : "اضغط للاتصال");
 
-        connectButton.setText(connecting ? "…" : connected ? "قطع" : "اتصال");
-        connectButton.setEnabled(!connecting);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(connected ? Ui.RED : Ui.GREEN_DARK);
-        bg.setStroke(Ui.dp(this, 3), Ui.WHITE);
-        connectButton.setBackground(bg);
+        bg.setColor(connected ? Ui.GREEN_TINT : Ui.SURFACE);
+        bg.setStroke(Ui.dp(this, 2), connected ? Ui.GREEN : Ui.BORDER);
+        powerButton.setBackground(bg);
+        powerIcon.setColorFilter(connected ? Ui.GREEN : Ui.MUTED);
+        powerButton.setEnabled(!connecting);
+        if (connecting) {
+            if (pulse == null) {
+                pulse = ObjectAnimator.ofFloat(powerButton, "alpha", 1f, 0.45f);
+                pulse.setDuration(700);
+                pulse.setRepeatMode(ValueAnimator.REVERSE);
+                pulse.setRepeatCount(ValueAnimator.INFINITE);
+            }
+            if (!pulse.isRunning()) pulse.start();
+        } else {
+            if (pulse != null) pulse.cancel();
+            powerButton.setAlpha(1f);
+        }
 
         long remaining = QuotaManager.remainingBytes(this);
         long total = QuotaManager.totalBytes(this);
         long used = QuotaManager.usedBytes(this);
-        quotaText.setText(QuotaManager.formatMb(remaining) + " MB متبقية");
+        quotaText.setText(QuotaManager.formatMb(remaining) + " MB");
         quotaBar.setProgress(total > 0 ? (int) (remaining * 1000 / total) : 0);
         quotaSubText.setText("استخدمت " + QuotaManager.formatMb(used) + " من "
                 + QuotaManager.formatMb(total) + " MB اليوم • إعلانات اليوم: "
                 + QuotaManager.adsToday(this) + " من " + QuotaManager.MAX_ADS_PER_DAY);
 
-        configStatusText.setText(ConfigStore.hasConfig(this)
+        sourceText.setText(ConfigStore.hasConfig(this)
                 ? "يوجد إعداد محفوظ وجاهز للاتصال"
-                : "لا يوجد إعداد بعد — الصق إعداد WireGuard الخاص بك للاتصال");
+                : "استورد إعداد WireGuard الخاص بك");
+        String selected = VpnGateClient.selectedLabel(this);
+        freeServerText.setText(selected != null
+                ? "المختار: " + selected
+                : "بدون حد بيانات، اختر دولة واتصل");
 
         boolean canAd = QuotaManager.canWatchAd(this);
         adButton.setEnabled(canAd);
         adButton.setAlpha(canAd ? 1f : 0.5f);
-        adButton.setText(canAd ? "شاهد إعلان +30MB" : "وصلت حد إعلانات اليوم (10)");
+        adButton.setText(canAd ? "شاهد إعلان واحصل على +30MB" : "وصلت حد إعلانات اليوم (10)");
     }
 
     private void onConnectClicked() {
@@ -213,8 +220,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (!ConfigStore.hasConfig(this)) {
-            Toast.makeText(this, "استورد إعداد WireGuard الخاص بك أولاً", Toast.LENGTH_LONG).show();
-            startActivity(new Intent(this, ImportActivity.class));
+            Toast.makeText(this,
+                    "الاتصال الحالي بإعداد WireGuard الخاص. استورده أولاً، "
+                            + "أو اختر سيرفراً مجانياً من قائمة VPN Gate",
+                    Toast.LENGTH_LONG).show();
+            startActivity(new Intent(this, ServersActivity.class));
             return;
         }
         if (QuotaManager.remainingBytes(this) <= 0) {
@@ -274,9 +284,11 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_AD) {
             if (resultCode == RESULT_OK) {
                 if (QuotaManager.grantAdReward(this)) {
-                    Toast.makeText(this, "تمت إضافة +30MB إلى حصتك اليوم", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "تمت إضافة +30MB إلى حصتك اليوم",
+                            Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, "وصلت حد إعلانات اليوم (10)", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "وصلت حد إعلانات اليوم (10)",
+                            Toast.LENGTH_LONG).show();
                 }
             }
             refresh();

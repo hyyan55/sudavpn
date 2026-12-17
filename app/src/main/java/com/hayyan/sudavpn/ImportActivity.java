@@ -24,7 +24,7 @@ public class ImportActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = Ui.column(this);
 
-        root.addView(Ui.text(this, "استيراد إعداد WireGuard", 24, Ui.WHITE, true));
+        root.addView(Ui.text(this, "إعداد WireGuard الخاص", 24, Ui.WHITE, true));
         Ui.space(root, this, 6);
         root.addView(Ui.text(this,
                 "الصق نص إعداد WireGuard الخاص بك كاملاً. سيتم التحقق منه فعلياً قبل الحفظ، ويُحفظ محلياً على جهازك فقط.",
@@ -62,16 +62,16 @@ public class ImportActivity extends Activity {
         errorText.setVisibility(View.GONE);
         root.addView(errorText);
 
-        Button pasteButton = Ui.button(this, "لصق من الحافظة", Ui.CARD_BORDER, Ui.WHITE);
+        Button pasteButton = Ui.secondaryButton(this, "لصق من الحافظة");
         pasteButton.setOnClickListener(v -> pasteFromClipboard());
         root.addView(pasteButton);
 
-        Button saveButton = Ui.button(this, "تحقق واحفظ", Ui.GREEN_DARK, Ui.WHITE);
+        Button saveButton = Ui.primaryButton(this, "تحقق واحفظ");
         saveButton.setOnClickListener(v -> saveConfig());
         root.addView(saveButton);
 
         if (ConfigStore.hasConfig(this)) {
-            Button deleteButton = Ui.button(this, "حذف الإعداد المحفوظ", Ui.RED, Ui.WHITE);
+            Button deleteButton = Ui.button(this, "حذف الإعداد المحفوظ", Ui.RED_TINT, Ui.RED);
             deleteButton.setOnClickListener(v -> {
                 if (VpnSessionManager.get(this).isConnected()) {
                     VpnSessionManager.get(this).disconnect(false);
@@ -84,7 +84,7 @@ public class ImportActivity extends Activity {
             root.addView(deleteButton);
         }
 
-        setContentView(Ui.scroll(this, root));
+        setContentView(Ui.screen(this, "إعداد WireGuard", true, -1, root));
     }
 
     private void pasteFromClipboard() {

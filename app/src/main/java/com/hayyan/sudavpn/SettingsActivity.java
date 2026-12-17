@@ -1,0 +1,73 @@
+package com.hayyan.sudavpn;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+public class SettingsActivity extends Activity {
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        LinearLayout root = Ui.column(this);
+
+        root.addView(Ui.text(this, "الإعدادات", 24, Ui.WHITE, true));
+        Ui.space(root, this, 16);
+
+        root.addView(sectionLabel("الاتصال"));
+        root.addView(settingRow(R.drawable.ic_lock, "إعداد WireGuard الخاص",
+                ConfigStore.hasConfig(this) ? "يوجد إعداد محفوظ" : "لا يوجد إعداد بعد",
+                v -> startActivity(new Intent(this, ImportActivity.class))));
+        root.addView(Ui.divider(this));
+        root.addView(settingRow(R.drawable.ic_server, "سيرفرات VPN Gate المجانية",
+                "قائمة حية من مشروع جامعة تسوكوبا",
+                v -> startActivity(new Intent(this, ServersActivity.class))));
+
+        Ui.space(root, this, 24);
+        root.addView(sectionLabel("الخصوصية"));
+        root.addView(settingRow(R.drawable.ic_shield, "إفصاح الاتصال",
+                "ما البيانات التي يراها مشغّل السيرفر",
+                v -> startActivity(new Intent(this, DisclosureActivity.class))));
+
+        Ui.space(root, this, 24);
+        root.addView(sectionLabel("عن التطبيق"));
+        LinearLayout about = Ui.card(this);
+        about.addView(Ui.text(this, "SudaVPN", 17, Ui.WHITE, true));
+        Ui.space(about, this, 4);
+        about.addView(Ui.text(this,
+                "الإصدار 0.2.0 (نسخة اختبار)\n"
+                        + "سيرفرات VPN Gate مصدرها القائمة العامة لمشروع VPN Gate الأكاديمي، "
+                        + "جامعة تسوكوبا، اليابان، ويديرها متطوعون.",
+                14, Ui.MUTED, false));
+        root.addView(about);
+
+        setContentView(Ui.screen(this, "الإعدادات", false, Ui.NAV_SETTINGS, root));
+    }
+
+    private TextView sectionLabel(String s) {
+        TextView t = Ui.text(this, s, 13, Ui.FAINT, true);
+        return t;
+    }
+
+    private View settingRow(int iconRes, String title, String subtitle,
+                            View.OnClickListener click) {
+        LinearLayout row = Ui.row(this);
+        row.setPadding(Ui.dp(this, 4), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14));
+        row.setBackground(Ui.ripple(this, Color.TRANSPARENT, 12));
+        row.setOnClickListener(click);
+        row.addView(Ui.icon(this, iconRes, Ui.MUTED, 24));
+        Ui.spaceH(row, this, 14);
+        LinearLayout texts = Ui.column(this);
+        texts.addView(Ui.text(this, title, 16, Ui.WHITE, false));
+        texts.addView(Ui.text(this, subtitle, 13, Ui.FAINT, false));
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Ui.icon(this, R.drawable.ic_chevron, Ui.FAINT, 20));
+        return row;
+    }
+}
