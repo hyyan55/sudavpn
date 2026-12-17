@@ -177,8 +177,26 @@ final class OpenVpnConfigFactory {
                 .append(profileDataCiphers(profile)).append("\n");
         out.append("connect-retry 2 30\n");
         out.append("resolv-retry 30\n");
-        out.append("ping 10\n");
-        out.append("ping-restart 60\n");
+        // v0.3.9 root-cause fix («بيقطع ويتصل» 24-38s on two
+        // Japan servers): in the OpenVPN3 core, ping/ping-restart
+        // are PUSH-ONLY options (cliopt.hpp settings_pushonlyoptions:
+        // "ping related options are pull only in v3"), so our local
+        // ping/ping-restart lines never took effect — the values
+        // SoftEther pushes governed, and when the volunteer server
+        // sends no OpenVPN pings the core's pushed ping-restart
+        // (~30s) kills the tunnel itself, every time, on every
+        // server. pull-filter IS supported by the core
+        // (PushedOptionsFilter in optfilt.hpp consumes route-nopull
+        // and pull-filter), so ignore the pushed keepalive timers
+        // entirely: no self-kill. Real drops are still detected
+        // via engine state events + app auto-reconnect, and the
+        // app sends real keepalive traffic through the tunnel
+        // (OpenVpnSessionManager) so server/NAT idle timers do not
+        // reap the session either.
+        out.append("pull-filter ignore \"ping-restart\"\n");
+        out.append("pull-filter ignore \"ping \"\n");
+        out.append("pull-filter ignore \"inactive\"\n");
+        out.append("pull-filter ignore \"keepalive\"\n");
         // MTU safety on mobile paths (v0.3.8, tunnel dropped after
         // 24s on the user's phone): both directives are supported
         // by the OpenVPN3 core (mssfix is in its option list;
@@ -210,7 +228,7 @@ final class OpenVpnConfigFactory {
                 "inactive", "persist-", "reneg-", "hand-window",
                 "tran-window", "tls-timeout", "explicit-exit-notify",
                 "redirect-gateway", "route-nopull", "dhcp-option",
-                "block-outside-dns", "mssfix", "tun-mtu",
+                "block-outside-dns", "mssfix", "tun-mtu", "pull-filter",
                 "link-mtu", "fragment"
         };
         for (String d : dropped) {

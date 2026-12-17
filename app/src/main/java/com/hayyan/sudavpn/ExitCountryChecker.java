@@ -30,8 +30,19 @@ import java.util.Locale;
  */
 final class ExitCountryChecker {
     interface Callback {
-        /** result is null on any failure (silent). Called off-main. */
-        void onResult(Result result);
+        /** outcome.result is null on failure; outcome.error says why. */
+        void onResult(Outcome outcome);
+    }
+
+    /** Result plus the technical failure reason for diagnostics. */
+    static final class Outcome {
+        final Result result;
+        final String error;
+
+        Outcome(Result result, String error) {
+            this.result = result;
+            this.error = error;
+        }
     }
 
     static final class Result {
@@ -53,43 +64,91 @@ final class ExitCountryChecker {
                 "exit-country-check").start();
     }
 
-    private static Result checkBlocking() {
-        Result result = parse(fetch("https://ipwho.is/"));
-        if (result != null) return result;
-        // Fallback (v0.3.8): ipwho.is failed on the user's phone
-        // while connected; ip-api.com is free and keyless. Plain
-        // HTTP is its free endpoint; the reply is only a country
-        // code for our own exit IP, nothing sensitive is sent.
-        return parseIpApi(fetch(
-                "http://ip-api.com/json/?fields=status,country,countryCode,query"));
+    /**
+     * v0.3.9: the check failed on every connect on the user's
+     * phone (Japan, twice) with no reason recorded. Now: try
+     * Cloudflare trace by literal IP first (https://1.1.1.1/
+     * cdn-cgi/trace — no DNS needed, so a DNS failure inside the
+     * tunnel cannot break it, and its success/failure separates
+     * DNS faults from tunnel faults), then ipwho.is, then
+     * ip-api.com; one full retry after 3s (routes/DNS may still
+     * be settling); every failure keeps its technical reason
+     * (exception / HTTP code) for the diagnostics log.
+     */
+    private static Outcome checkBlocking() {
+        StringBuilder errors = new StringBuilder();
+        for (int round = 0; round < 2; round++) {
+            if (round > 0) {
+                try {
+                    Thread.sleep(3_000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            Result r = parseTrace(fetch("https://1.1.1.1/cdn-cgi/trace",
+                    errors, "trace"));
+            if (r != null) return new Outcome(r, null);
+            r = parse(fetch("https://ipwho.is/", errors, "ipwho"));
+            if (r != null) return new Outcome(r, null);
+            r = parseIpApi(fetch(
+                    "http://ip-api.com/json/?fields=status,country,countryCode,query",
+                    errors, "ip-api"));
+            if (r != null) return new Outcome(r, null);
+        }
+        return new Outcome(null, errors.toString().trim());
     }
 
-    /** GET with short timeouts; null on any failure. */
-    private static String fetch(String url) {
+    /** GET with short timeouts; null + recorded reason on failure. */
+    private static String fetch(String url, StringBuilder errors,
+                                String tag) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(5_000);
             conn.setReadTimeout(5_000);
-            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.8 (Android)");
-            conn.setRequestProperty("Accept", "application/json");
-            if (conn.getResponseCode() != 200) return null;
+            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.9 (Android)");
+            conn.setRequestProperty("Accept", "application/json,text/plain");
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                errors.append(tag).append(":HTTP ").append(code).append(' ');
+                return null;
+            }
             StringBuilder body = new StringBuilder();
             try (InputStream in = conn.getInputStream();
                  BufferedReader reader = new BufferedReader(
                          new InputStreamReader(in, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    body.append(line);
+                    body.append(line).append('\n');
                     if (body.length() > 16_384) break;
                 }
             }
             return body.toString();
         } catch (Exception e) {
+            errors.append(tag).append(':')
+                    .append(e.getClass().getSimpleName());
+            if (e.getMessage() != null) {
+                errors.append('(').append(e.getMessage()).append(')');
+            }
+            errors.append(' ');
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** Cloudflare trace shape: key=value lines, loc=JP, ip=1.2.3.4. */
+    static Result parseTrace(String text) {
+        if (text == null) return null;
+        String loc = null;
+        String ip = "";
+        for (String line : text.split("\\R")) {
+            if (line.startsWith("loc=")) loc = line.substring(4).trim();
+            if (line.startsWith("ip=")) ip = line.substring(3).trim();
+        }
+        if (loc == null || loc.length() != 2) return null;
+        return new Result(loc.toUpperCase(Locale.ROOT), loc, ip);
     }
 
     /** ip-api.com shape: status/country/countryCode/query. */

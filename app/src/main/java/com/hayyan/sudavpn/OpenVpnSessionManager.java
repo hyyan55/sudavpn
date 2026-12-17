@@ -179,6 +179,12 @@ final class OpenVpnSessionManager {
     private Runnable reconnectRunnable;
     private Runnable ensureRunnable;
     private Runnable exitCheckRunnable;
+    private Runnable keepaliveRunnable;
+    /** Last engine state + when, and last traffic totals (v0.3.9
+     *  diagnostics: what the engine said right before a drop). */
+    private String lastEngineEvent = "";
+    private long lastTxTotal;
+    private long lastRxTotal;
     /** Actual exit country (v0.3.6), checked once per winning server. */
     private ExitCountryChecker.Result exitResult;
     private String exitCheckedKey;
@@ -294,7 +300,7 @@ final class OpenVpnSessionManager {
         sawTimeout = false;
         sawEngineEnd = false;
         attemptLog = new StringBuilder();
-        attemptLog.append("SudaVPN ").append("0.3.8")
+        attemptLog.append("SudaVPN ").append("0.3.9")
                 .append(" — محاولة اتصال VPN Gate\n")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new Date()))
@@ -307,7 +313,56 @@ final class OpenVpnSessionManager {
         startAttempt(0, generation, OpenVpnConfigFactory.PROFILE_AES_GCM);
     }
 
+    /**
+     * Real keepalive traffic (v0.3.9): a tiny DNS query to 1.1.1.1
+     * through the tunnel every 15s while connected, so server/NAT
+     * idle timers never see a silent session (the 24-38s drops).
+     * No user data; stops on manual disconnect and on any drop.
+     */
+    private void startKeepaliveTraffic() {
+        stopKeepaliveTraffic();
+        keepaliveRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!isConnected() || userStopped || !wantConnected) {
+                    return;
+                }
+                new Thread(() -> {
+                    try (java.net.DatagramSocket socket =
+                                 new java.net.DatagramSocket()) {
+                        socket.setSoTimeout(3_000);
+                        byte[] query = {
+                                0x12, 0x34, 0x01, 0x00, 0x00, 0x01,
+                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                0x07, 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+                                0x03, 'c', 'o', 'm', 0x00,
+                                0x00, 0x01, 0x00, 0x01};
+                        socket.send(new java.net.DatagramPacket(query,
+                                query.length,
+                                java.net.InetAddress.getByName("1.1.1.1"),
+                                53));
+                        byte[] buf = new byte[512];
+                        socket.receive(new java.net.DatagramPacket(
+                                buf, buf.length));
+                    } catch (Exception ignored) {
+                        // Best effort; the next tick retries.
+                    }
+                }, "tunnel-keepalive").start();
+                main.postDelayed(this, 15_000);
+            }
+        };
+        main.postDelayed(keepaliveRunnable, 5_000);
+    }
+
+    private void stopKeepaliveTraffic() {
+        if (keepaliveRunnable != null) {
+            main.removeCallbacks(keepaliveRunnable);
+            keepaliveRunnable = null;
+        }
+    }
+
     void disconnect() {
+        stopKeepaliveTraffic();
         userStopped = true;
         wantConnected = false;
         reconnecting = false;
@@ -493,6 +548,8 @@ final class OpenVpnSessionManager {
                 @Override
                 public void trafficUpdate(long txRate, long rxRate,
                                           long txTotal, long rxTotal) {
+                    lastTxTotal = txTotal;
+                    lastRxTotal = rxTotal;
                 }
             };
 
@@ -569,6 +626,9 @@ final class OpenVpnSessionManager {
     }
 
     private void onEngineState(ConnectionState newState) {
+        lastEngineEvent = newState + " @"
+                + new SimpleDateFormat("HH:mm:ss", Locale.US)
+                        .format(new Date());
         if (userStopped) {
             if (newState == ConnectionState.DISCONNECTED
                     || newState == ConnectionState.IDLE) {
@@ -619,6 +679,7 @@ final class OpenVpnSessionManager {
                         + candidates.get(attemptIndex).label);
                 DiagnosticsStore.save(appContext, attemptLog.toString());
                 Candidate winner = candidates.get(attemptIndex);
+                startKeepaliveTraffic();
                 maybeCheckExitCountry(winner);
                 if (winner.server != null
                         && winner.countryCode != null
@@ -670,14 +731,16 @@ final class OpenVpnSessionManager {
         }
         exitCheckInFlightKey = key;
         // Let routes settle so the request really exits the tunnel.
-        exitCheckRunnable = () -> ExitCountryChecker.checkAsync(result ->
+        exitCheckRunnable = () -> ExitCountryChecker.checkAsync(outcome ->
                 main.post(() -> {
                     if (!key.equals(exitCheckInFlightKey)) return;
                     exitCheckInFlightKey = null;
                     exitCheckedKey = key;
+                    ExitCountryChecker.Result result = outcome.result;
                     if (result == null) {
                         log("فحص المخرج الفعلي: تعذّر الفحص"
-                                + " (لا يؤثر على الاتصال)");
+                                + " (لا يؤثر على الاتصال) — السبب: "
+                                + outcome.error);
                         DiagnosticsStore.save(appContext,
                                 attemptLog.toString());
                         return;
@@ -697,7 +760,7 @@ final class OpenVpnSessionManager {
                     DiagnosticsStore.save(appContext, attemptLog.toString());
                     notifyListener();
                 }));
-        main.postDelayed(exitCheckRunnable, 1_500);
+        main.postDelayed(exitCheckRunnable, 5_000);
     }
 
     /** Unexpected drop while the user still wants the tunnel up. */
@@ -705,9 +768,13 @@ final class OpenVpnSessionManager {
         // Once only: DISCONNECTED+IDLE for one drop, or a network
         // event racing the engine end, must not double-schedule.
         if (reconnecting || state != ConnectionState.CONNECTED) return;
+        stopKeepaliveTraffic();
         long upMs = connectedSinceMs > 0
                 ? System.currentTimeMillis() - connectedSinceMs : 0;
         long upSecs = upMs / 1000;
+        log("  آخر حدث محرك: " + lastEngineEvent
+                + "، حركة النفق tx=" + lastTxTotal
+                + " rx=" + lastRxTotal + " بايت");
         log("انقطع الاتصال فجأة بعد " + upSecs + " ث (" + cause + ") في "
                 + new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()));
         connectedSinceMs = 0;
