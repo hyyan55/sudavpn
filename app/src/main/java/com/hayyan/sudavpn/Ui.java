@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -11,6 +12,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -70,11 +73,32 @@ final class Ui {
         return l;
     }
 
+    /**
+     * targetSdk 35 enforces edge-to-edge, so without this the top bar is
+     * drawn under the status bar and covers the clock/network/battery
+     * icons (user report 2026-12-17). Pad the root by the real system
+     * insets on every screen; the light root background still fills
+     * behind the bars and the theme keeps bar icons dark.
+     */
+    static void applySystemInsets(Activity a, View root) {
+        View decor = a.getWindow().getDecorView();
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                        | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(0, insets.getSystemWindowInsetTop(), 0,
+                    insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        root.requestApplyInsets();
+    }
+
     /** Full screen: top bar, scrolling content, optional bottom navigation. */
     static View screen(Activity a, String title, boolean showBack, int navTab,
                        LinearLayout content) {
         LinearLayout root = column(a);
         root.setBackgroundColor(BG);
+        applySystemInsets(a, root);
         root.addView(topBar(a, title, showBack));
 
         ScrollView scroll = new ScrollView(a);
@@ -100,6 +124,7 @@ final class Ui {
                             LinearLayout content) {
         LinearLayout root = column(a);
         root.setBackgroundColor(BG);
+        applySystemInsets(a, root);
         root.addView(topBar(a, title, false));
         int p = dp(a, 20);
         content.setPadding(p, dp(a, 4), p, dp(a, 12));
@@ -116,16 +141,41 @@ final class Ui {
             bar.addView(iconButton(a, R.drawable.ic_back, INK, v -> a.finish()));
             spaceH(bar, a, 8);
         } else {
-            ImageView logo = new ImageView(a);
-            logo.setImageResource(R.mipmap.ic_launcher);
-            int s = dp(a, 34);
-            bar.addView(logo, new LinearLayout.LayoutParams(s, s));
+            bar.addView(circularLogo(a, 38));
             spaceH(bar, a, 10);
         }
         TextView t = text(a, title, 19, INK, true);
         bar.addView(t, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return bar;
+    }
+
+    /**
+     * Approved globe identity in a clean circular frame with a thin
+     * border, instead of the sharp black square the raw launcher icon
+     * showed in the top bar (user report 2026-12-17). Artwork and
+     * colors unchanged; only the containing shape is circular.
+     */
+    static View circularLogo(Activity a, int sizeDp) {
+        ImageView logo = new ImageView(a);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(Color.parseColor("#080E0A"));
+        ring.setStroke(Math.max(1, dp(a, 1)), BORDER);
+        logo.setBackground(ring);
+        logo.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        logo.setClipToOutline(true);
+        logo.setElevation(dp(a, 2));
+        int s = dp(a, sizeDp);
+        logo.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+        return logo;
     }
 
     static View bottomNav(Activity a, int selected) {

@@ -113,9 +113,11 @@ public class MainActivity extends Activity {
 
         // Power button: the hero of the screen, compact enough that the
         // whole home fits one phone screen without scrolling.
-        Ui.space(root, this, 18);
+        Ui.space(root, this, 10);
         powerButton = new FrameLayout(this);
-        int size = Ui.dp(this, 140);
+        // 128dp (was 140) leaves room for the status-bar inset now
+        // respected on every screen, keeping home on one screen.
+        int size = Ui.dp(this, 128);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(size, size);
         bp.gravity = Gravity.CENTER_HORIZONTAL;
         powerButton.setLayoutParams(bp);
