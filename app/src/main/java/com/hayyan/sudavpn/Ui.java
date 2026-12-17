@@ -127,7 +127,7 @@ final class Ui {
         applySystemInsets(a, root);
         root.addView(topBar(a, title, false));
         int p = dp(a, 20);
-        content.setPadding(p, dp(a, 4), p, dp(a, 12));
+        content.setPadding(p, dp(a, 2), p, dp(a, 8));
         root.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         if (navTab >= 0) root.addView(bottomNav(a, navTab));
@@ -136,7 +136,7 @@ final class Ui {
 
     static View topBar(Activity a, String title, boolean showBack) {
         LinearLayout bar = row(a);
-        bar.setPadding(dp(a, 16), dp(a, 14), dp(a, 16), dp(a, 10));
+        bar.setPadding(dp(a, 16), dp(a, 10), dp(a, 16), dp(a, 6));
         if (showBack) {
             bar.addView(iconButton(a, R.drawable.ic_back, INK, v -> a.finish()));
             spaceH(bar, a, 8);
@@ -246,11 +246,11 @@ final class Ui {
         bg.setStroke(Math.max(1, dp(a, 1)), BORDER);
         l.setBackground(bg);
         l.setElevation(dp(a, 2));
-        int p = dp(a, 14);
+        int p = dp(a, 12);
         l.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(a, 10);
+        lp.topMargin = dp(a, 8);
         l.setLayoutParams(lp);
         return l;
     }

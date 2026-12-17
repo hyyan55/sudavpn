@@ -21,8 +21,10 @@ import com.tim.openvpn.service.OpenVPNService;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * VPN Gate connection through the bundled OpenVPN engine
@@ -39,8 +41,24 @@ import java.util.Locale;
  * binder connection only as a state listener.
  *
  * Failover: volunteer servers die often, so one tap tries the selected
- * server then up to 4 alternatives, 20s each, updating the saved
- * selection to whichever server actually connects.
+ * server then same-country alternatives only (never a silent country
+ * switch — user report 2026-12-17: chose USA, got Japan), updating
+ * the saved selection to whichever same-country server connects.
+ *
+ * Duplicate-start fight (v0.3.4 root cause, phone diagnostics
+ * 2026-12-17): every log line appeared twice and the tunnel dropped
+ * seconds after connecting. failAttempt had no once-only guard, so
+ * the engine's DISCONNECTED+IDLE pair for one dead attempt (or the
+ * timeout racing the engine end) scheduled TWO startAttempt calls
+ * for the next server; each startService tore down the other's
+ * engine. Now every attempt carries a token, fails/connects exactly
+ * once, duplicate engine events are ignored, and pending runnables
+ * are cancelled by reference instead of removeCallbacksAndMessages.
+ * The network callback also stopped the tunnel on any "changed"
+ * underlying network — with dual-SIM/Wi-Fi, onAvailable for a second
+ * network looked like a change and killed a healthy tunnel; it now
+ * tracks the set of underlying networks and only reacts when none
+ * remain.
  *
  * Auto-reconnect (v0.3.2): v0.3.1 connected then dropped suddenly and
  * stayed down — nothing watched for an unexpected DISCONNECTED after
@@ -62,15 +80,21 @@ final class OpenVpnSessionManager {
         final String configText;
         /** Non-null when this candidate came from the live list. */
         final VpnGateClient.Server server;
+        /** Country code of the user's selection; all candidates share it. */
+        final String countryCode;
 
-        Candidate(String label, String configText, VpnGateClient.Server server) {
+        Candidate(String label, String configText, VpnGateClient.Server server,
+                  String countryCode) {
             this.label = label;
             this.configText = configText;
             this.server = server;
+            this.countryCode = countryCode;
         }
     }
 
     private static final long ATTEMPT_TIMEOUT_MS = 20_000;
+    /** A silent attempt (handshake never started) fails faster. */
+    private static final long SILENT_TIMEOUT_MS = 12_000;
     private static final long FAILOVER_DELAY_MS = 900;
     /** The binder reports a hardcoded initial DISCONNECTED on attach. */
     private static final long INITIAL_STATE_GRACE_MS = 2_500;
@@ -96,8 +120,20 @@ final class OpenVpnSessionManager {
     private int reconnectRound;
     private int winnerIndex = -1;
     private long connectedSinceMs;
-    private Network underlyingNetwork;
+    private final Set<Network> underlyingNetworks = new HashSet<>();
     private boolean networkCallbackRegistered;
+    /** Arabic name of the chosen country, for the failure message. */
+    private String targetCountryLabel = "";
+    /** Once-only attempt resolution: token + resolved flag. */
+    private int attemptToken;
+    private int attemptGeneration = -1;
+    private boolean attemptResolved;
+    private boolean connectedHandled;
+    private Runnable timeoutRunnable;
+    private Runnable silentRunnable;
+    private Runnable failoverRunnable;
+    private Runnable reconnectRunnable;
+    private Runnable ensureRunnable;
 
     private List<Candidate> candidates = new ArrayList<>();
     private int attemptIndex = -1;
@@ -155,9 +191,14 @@ final class OpenVpnSessionManager {
                 + " (" + (attemptIndex + 1) + "/" + candidates.size() + ")";
     }
 
-    void connect(List<Candidate> newCandidates) {
+    void connect(List<Candidate> newCandidates, String countryLabel) {
         if (newCandidates == null || newCandidates.isEmpty()) return;
+        // Concurrent-start guard: a second connect while one is in
+        // flight would start a second engine fighting the first.
+        if (wantConnected && (isConnecting() || isConnected())) return;
+        cancelPending();
         generation++;
+        targetCountryLabel = countryLabel != null ? countryLabel : "";
         userStopped = false;
         wantConnected = true;
         reconnecting = false;
@@ -171,7 +212,7 @@ final class OpenVpnSessionManager {
         sawTimeout = false;
         sawEngineEnd = false;
         attemptLog = new StringBuilder();
-        attemptLog.append("SudaVPN ").append("0.3.2")
+        attemptLog.append("SudaVPN ").append("0.3.4")
                 .append(" — محاولة اتصال VPN Gate\n")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new Date()))
@@ -188,8 +229,9 @@ final class OpenVpnSessionManager {
         waitingForNetwork = false;
         dropped = false;
         generation++;
+        cancelPending();
         unregisterNetworkCallback();
-        main.removeCallbacksAndMessages(null);
+        releaseStateConnection();
         OpenVPNService.Companion.stopService(appContext);
         state = ConnectionState.DISCONNECTED;
         attemptIndex = -1;
@@ -198,7 +240,20 @@ final class OpenVpnSessionManager {
 
     private void startAttempt(int index, int gen) {
         if (gen != generation || userStopped) return;
+        if (index < 0 || index >= candidates.size()) return;
+        // One live attempt at a time: a duplicate schedule for the
+        // same index/generation must not start a second engine.
+        if (attemptIndex == index && !attemptResolved
+                && state == ConnectionState.CONNECTING && attemptToken > 0
+                && System.currentTimeMillis() - attemptStartMs < ATTEMPT_TIMEOUT_MS
+                && attemptGeneration == gen) {
+            return;
+        }
+        attemptGeneration = gen;
         attemptIndex = index;
+        attemptResolved = false;
+        connectedHandled = false;
+        int token = ++attemptToken;
         sawConnecting = false;
         attemptStartMs = System.currentTimeMillis();
         Candidate candidate = candidates.get(index);
@@ -211,39 +266,71 @@ final class OpenVpnSessionManager {
             config = OpenVpnConfigFactory.fromOvpnText(
                     candidate.label, candidate.configText);
         } catch (Exception e) {
-            failAttempt(gen, "إعداد غير صالح: " + e.getMessage());
+            failAttempt(gen, token, "إعداد غير صالح: " + e.getMessage());
             return;
         }
         log("  remote=" + config.getHost() + ":" + config.getPort()
                 + "/" + config.getType() + " cipher=CHACHA20-POLY1305"
                 + " (AEAD) auth=" + config.getAuth());
+        log("  routing=redirect-gateway def1 (كل الحركة عبر النفق)"
+                + " dns=1.1.1.1,8.8.8.8");
+        state = ConnectionState.CONNECTING;
         // The only entry point that actually delivers the config.
         OpenVPNService.Companion.startService(
                 appContext, config, null, new String[0]);
         ensureStateConnection();
         // Registration can race the START intent replacing the
         // callback list; repeat it once the service has settled.
-        main.postDelayed(this::ensureStateConnection, 1_500);
-        main.postDelayed(() -> {
-            if (gen == generation && isConnecting()
-                    && attemptIndex == index && !waitingForNetwork) {
+        ensureRunnable = this::ensureStateConnection;
+        main.postDelayed(ensureRunnable, 1_500);
+        silentRunnable = () -> {
+            if (gen == generation && token == attemptToken
+                    && !attemptResolved && isConnecting()
+                    && !sawConnecting && !waitingForNetwork) {
                 sawTimeout = true;
-                failAttempt(gen, "مهلة 20 ثانية دون اتصال"
+                failAttempt(gen, token, "مهلة " + (SILENT_TIMEOUT_MS / 1000)
+                        + " ثانية دون أي استجابة من السيرفر");
+            }
+        };
+        main.postDelayed(silentRunnable, SILENT_TIMEOUT_MS);
+        timeoutRunnable = () -> {
+            if (gen == generation && token == attemptToken
+                    && !attemptResolved && isConnecting()
+                    && !waitingForNetwork) {
+                sawTimeout = true;
+                failAttempt(gen, token, "مهلة 20 ثانية دون اتصال"
                         + (sawConnecting ? " (بدأت المصافحة ولم تكتمل)"
                                          : " (لم يبدأ المحرك أو لم يستجب السيرفر)"));
             }
-        }, ATTEMPT_TIMEOUT_MS);
+        };
+        main.postDelayed(timeoutRunnable, ATTEMPT_TIMEOUT_MS);
     }
 
-    private void failAttempt(int gen, String reason) {
+    private void cancelPending() {
+        if (timeoutRunnable != null) main.removeCallbacks(timeoutRunnable);
+        if (silentRunnable != null) main.removeCallbacks(silentRunnable);
+        if (failoverRunnable != null) main.removeCallbacks(failoverRunnable);
+        if (reconnectRunnable != null) main.removeCallbacks(reconnectRunnable);
+        if (ensureRunnable != null) main.removeCallbacks(ensureRunnable);
+        timeoutRunnable = silentRunnable = failoverRunnable
+                = reconnectRunnable = ensureRunnable = null;
+    }
+
+    private void failAttempt(int gen, int token, String reason) {
+        // Exactly once per attempt: DISCONNECTED+IDLE, or the timeout
+        // racing the engine end, must not schedule two next attempts.
         if (gen != generation || userStopped) return;
+        if (token != attemptToken || attemptResolved) return;
+        attemptResolved = true;
+        cancelPending();
         long secs = (System.currentTimeMillis() - attemptStartMs) / 1000;
         log("  فشلت بعد " + secs + " ث: " + reason);
         OpenVPNService.Companion.stopService(appContext);
         if (attemptIndex + 1 < candidates.size()) {
             int next = attemptIndex + 1;
             notifyListener();
-            main.postDelayed(() -> startAttempt(next, gen), FAILOVER_DELAY_MS);
+            failoverRunnable = () -> startAttempt(next, gen);
+            main.postDelayed(failoverRunnable, FAILOVER_DELAY_MS);
         } else if (reconnecting && wantConnected && !userStopped
                 && reconnectRound < MAX_RECONNECT_ROUNDS) {
             scheduleReconnectRound(gen);
@@ -258,20 +345,12 @@ final class OpenVpnSessionManager {
         waitingForNetwork = false;
         unregisterNetworkCallback();
         state = ConnectionState.DISCONNECTED;
-        String arabic;
-        if (sawEngineEnd && sawTimeout) {
-            arabic = "جرّبنا " + candidates.size() + " سيرفرات ولم ينجح أي منها: "
-                    + "بعضها رفض الاتصال وبعضها لم يستجب. سيرفرات المتطوعين "
-                    + "قد تكون قديمة أو مزدحمة؛ حدّث القائمة وجرّب دولة أخرى.";
-        } else if (sawEngineEnd) {
-            arabic = "جرّبنا " + candidates.size() + " سيرفرات ورفضت كلها الاتصال "
-                    + "أو انقطعت أثناء المصافحة. قد تكون قديمة أو مزدحمة؛ "
-                    + "حدّث القائمة وجرّب دولة أخرى.";
-        } else {
-            arabic = "جرّبنا " + candidates.size() + " سيرفرات ولم يستجب أي منها "
-                    + "خلال المهلة. تحقق من اتصالك بالإنترنت، ثم حدّث القائمة "
-                    + "وجرّب مرة أخرى.";
-        }
+        String country = targetCountryLabel.isEmpty()
+                ? "الدولة المختارة" : targetCountryLabel;
+        String arabic = "تعذّر الاتصال بسيرفرات " + country
+                + " بعد تجربة " + candidates.size()
+                + " سيرفراً من نفس الدولة. لم نبدّل الدولة تلقائياً. "
+                + "جرّب سيرفراً آخر من القائمة أو حدّثها ثم أعد المحاولة.";
         log("النتيجة: فشل كل المحاولات");
         DiagnosticsStore.save(appContext, attemptLog.toString());
         attemptIndex = -1;
@@ -323,7 +402,12 @@ final class OpenVpnSessionManager {
     private void ensureStateConnection() {
         if (stateBinder != null) {
             // Each START intent recreates the service callback list,
-            // so re-register for every attempt.
+            // so re-register for every attempt. Unregister first so
+            // exactly one entry exists even if the list was kept.
+            try {
+                stateBinder.unregisterCallback(stateListener);
+            } catch (Exception ignored) {
+            }
             try {
                 stateBinder.registerCallback(stateListener);
             } catch (Exception e) {
@@ -339,6 +423,24 @@ final class OpenVpnSessionManager {
                     new Intent(appContext, OpenVPNService.class),
                     serviceConnection, Context.BIND_AUTO_CREATE);
         } catch (Exception e) {
+            bindRequested = false;
+        }
+    }
+
+    /** Unregister the state listener and unbind; no stale callbacks. */
+    private void releaseStateConnection() {
+        if (stateBinder != null) {
+            try {
+                stateBinder.unregisterCallback(stateListener);
+            } catch (Exception ignored) {
+            }
+            stateBinder = null;
+        }
+        if (bindRequested) {
+            try {
+                appContext.unbindService(serviceConnection);
+            } catch (Exception ignored) {
+            }
             bindRequested = false;
         }
     }
@@ -369,7 +471,14 @@ final class OpenVpnSessionManager {
                 }
                 break;
             case CONNECTED:
-                main.removeCallbacksAndMessages(null);
+                // Duplicate CONNECTED events (racing engines before
+                // v0.3.4) must not re-log or reset the session clock.
+                if (connectedHandled || state == ConnectionState.CONNECTED) {
+                    break;
+                }
+                connectedHandled = true;
+                attemptResolved = true;
+                cancelPending();
                 state = ConnectionState.CONNECTED;
                 connectedSinceMs = System.currentTimeMillis();
                 dropped = false;
@@ -381,11 +490,16 @@ final class OpenVpnSessionManager {
                     reconnectRound = 0;
                 }
                 log("  متصل بنجاح");
+                log("  النفق مفعّل: كل الحركة وDNS عبر السيرفر"
+                        + " (redirect-gateway def1)");
                 log("النتيجة: نجاح عبر "
                         + candidates.get(attemptIndex).label);
                 DiagnosticsStore.save(appContext, attemptLog.toString());
                 Candidate winner = candidates.get(attemptIndex);
-                if (winner.server != null) {
+                if (winner.server != null
+                        && winner.countryCode != null
+                        && winner.countryCode.equalsIgnoreCase(
+                                winner.server.countryCode)) {
                     VpnGateClient.saveSelected(appContext, winner.server);
                 }
                 notifyListener();
@@ -398,7 +512,7 @@ final class OpenVpnSessionManager {
                     break;
                 }
                 sawEngineEnd = true;
-                failAttempt(generation,
+                failAttempt(generation, attemptToken,
                         "أنهى المحرك المحاولة (حالة " + newState + ")"
                                 + (sawConnecting
                                         ? " أثناء/بعد المصافحة"
@@ -406,7 +520,8 @@ final class OpenVpnSessionManager {
                 break;
             case PERMISSION_NOT_GRANTED:
                 sawEngineEnd = true;
-                failAttempt(generation, "موافقة نظام VPN غير ممنوحة");
+                failAttempt(generation, attemptToken,
+                        "موافقة نظام VPN غير ممنوحة");
                 break;
             default:
                 break;
@@ -415,6 +530,9 @@ final class OpenVpnSessionManager {
 
     /** Unexpected drop while the user still wants the tunnel up. */
     private void onUnexpectedDrop(String cause) {
+        // Once only: DISCONNECTED+IDLE for one drop, or a network
+        // event racing the engine end, must not double-schedule.
+        if (reconnecting || state != ConnectionState.CONNECTED) return;
         long upSecs = connectedSinceMs > 0
                 ? (System.currentTimeMillis() - connectedSinceMs) / 1000 : 0;
         log("انقطع الاتصال فجأة بعد " + upSecs + " ث (" + cause + ") في "
@@ -466,12 +584,15 @@ final class OpenVpnSessionManager {
                 + " ث، البدء بـ" + candidates.get(start).label);
         DiagnosticsStore.save(appContext, attemptLog.toString());
         notifyListener();
-        main.postDelayed(() -> {
+        reconnectRunnable = () -> {
             if (gen == generation && wantConnected && !userStopped
                     && !waitingForNetwork) {
+                attemptIndex = -1;
+                attemptResolved = true;
                 startAttempt(start, gen);
             }
-        }, delay);
+        };
+        main.postDelayed(reconnectRunnable, delay);
     }
 
     private boolean hasUnderlyingNetwork() {
@@ -498,19 +619,19 @@ final class OpenVpnSessionManager {
                 @Override
                 public void onAvailable(Network network) {
                     main.post(() -> {
-                        boolean changed = underlyingNetwork != null
-                                && !underlyingNetwork.equals(network);
-                        underlyingNetwork = network;
+                        // Track the set only. A second underlying
+                        // network appearing (dual-SIM/Wi-Fi) is NOT
+                        // a change to react to: v0.3.3 stopped a
+                        // healthy tunnel here, looking like a sudden
+                        // drop seconds after connecting. If the
+                        // tunnel really dies on a network switch,
+                        // ping-restart + auto-reconnect recover it.
+                        underlyingNetworks.add(network);
                         if (!wantConnected || userStopped) return;
                         if (waitingForNetwork) {
                             log("عادت الشبكة؛ استئناف إعادة الاتصال");
                             waitingForNetwork = false;
                             scheduleReconnectRound(generation);
-                        } else if (changed && isConnected()) {
-                            // The core socket is bound to the old network.
-                            log("تبدّلت الشبكة أثناء الاتصال");
-                            OpenVPNService.Companion.stopService(appContext);
-                            onUnexpectedDrop("تبدّل الشبكة");
                         }
                     });
                 }
@@ -518,11 +639,11 @@ final class OpenVpnSessionManager {
                 @Override
                 public void onLost(Network network) {
                     main.post(() -> {
-                        if (network.equals(underlyingNetwork)) {
-                            underlyingNetwork = null;
-                        }
+                        underlyingNetworks.remove(network);
                         if (!wantConnected || userStopped) return;
-                        if (!hasUnderlyingNetwork() && isConnected()) {
+                        if (underlyingNetworks.isEmpty()
+                                && !hasUnderlyingNetwork()
+                                && isConnected()) {
                             log("فُقدت الشبكة أثناء الاتصال");
                             OpenVPNService.Companion.stopService(appContext);
                             onUnexpectedDrop("فقدان الشبكة");
@@ -557,7 +678,7 @@ final class OpenVpnSessionManager {
         } catch (Exception ignored) {
         }
         networkCallbackRegistered = false;
-        underlyingNetwork = null;
+        underlyingNetworks.clear();
     }
 
     private void log(String line) {

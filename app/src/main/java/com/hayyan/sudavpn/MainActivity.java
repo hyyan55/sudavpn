@@ -34,8 +34,8 @@ public class MainActivity extends Activity {
     private static final int REQ_VPN_PERMISSION = 1001;
     private static final int REQ_DISCLOSURE = 1002;
     private static final int REQ_AD = 1003;
-    /** Selected server + up to 4 automatic alternatives. */
-    private static final int MAX_ATTEMPTS = 5;
+    /** Selected server + up to 7 same-country alternatives. */
+    private static final int MAX_ATTEMPTS = 8;
 
     private VpnSessionManager session;
     private OpenVpnSessionManager ovpn;
@@ -102,8 +102,8 @@ public class MainActivity extends Activity {
     private void buildUi() {
         LinearLayout root = Ui.column(this);
 
-        Ui.space(root, this, 6);
-        statusText = Ui.centered(this, "غير متصل", 27, Ui.INK, true);
+        Ui.space(root, this, 2);
+        statusText = Ui.centered(this, "غير متصل", 25, Ui.INK, true);
         root.addView(statusText);
         Ui.space(root, this, 2);
         statusSubText = Ui.centered(this, "اتصالك غير محمي الآن", 13.5f, Ui.MUTED, false);
@@ -113,24 +113,25 @@ public class MainActivity extends Activity {
 
         // Power button: the hero of the screen, compact enough that the
         // whole home fits one phone screen without scrolling.
-        Ui.space(root, this, 10);
+        Ui.space(root, this, 6);
         powerButton = new FrameLayout(this);
-        // 128dp (was 140) leaves room for the status-bar inset now
-        // respected on every screen, keeping home on one screen.
-        int size = Ui.dp(this, 128);
+        // 112dp: with the status-bar inset respected and three cards
+        // below, 128dp pushed the ad button under the bottom nav on
+        // the user's phone (screenshot 2026-12-17).
+        int size = Ui.dp(this, 112);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(size, size);
         bp.gravity = Gravity.CENTER_HORIZONTAL;
         powerButton.setLayoutParams(bp);
         powerIcon = new ImageView(this);
         powerIcon.setImageResource(R.drawable.ic_power);
-        int iconSize = Ui.dp(this, 54);
+        int iconSize = Ui.dp(this, 48);
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(iconSize, iconSize);
         ip.gravity = Gravity.CENTER;
         powerIcon.setLayoutParams(ip);
         powerButton.addView(powerIcon);
         powerButton.setOnClickListener(v -> onConnectClicked());
         root.addView(powerButton);
-        Ui.space(root, this, 10);
+        Ui.space(root, this, 6);
         powerLabel = Ui.centered(this, "اضغط للاتصال", 14.5f, Ui.MUTED, false);
         root.addView(powerLabel);
 
@@ -174,7 +175,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, ServersActivity.class));
             }
         });
-        Ui.space(root, this, 8);
+        Ui.space(root, this, 4);
         root.addView(freeCard);
 
         // Own WireGuard config source.
@@ -246,9 +247,13 @@ public class MainActivity extends Activity {
         // Flexible spacer absorbs extra height; cards never stretch.
         View spacer = new View(this);
         root.addView(spacer, new LinearLayout.LayoutParams(
-                1, Ui.dp(this, 10), 1f));
+                1, Ui.dp(this, 4), 1f));
 
         adButton = Ui.secondaryButton(this, "شاهد إعلان واحصل على +30MB");
+        LinearLayout.LayoutParams adLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48));
+        adLp.topMargin = Ui.dp(this, 8);
+        adButton.setLayoutParams(adLp);
         adButton.setOnClickListener(v -> onWatchAdClicked());
         root.addView(adButton);
 
@@ -381,7 +386,7 @@ public class MainActivity extends Activity {
                                 + "• مشروع VPN Gate يحتفظ بسجلات اتصال لثلاثة أشهر فأكثر، "
                                 + "تشمل عنوان IP الحقيقي والوجهات، وكل سيرفر متطوع يحتفظ بسجلات حزم لأسبوعين.\n"
                                 + "• لا نعدك بالخصوصية على هذه السيرفرات، فهي لتغيير IP وتجاوز الحجب فقط.\n"
-                                + "• السرعة والاستمرار غير مضمونين، وقد يجرّب التطبيق سيرفرات بديلة تلقائياً عند فشل المختار.")
+                                + "• السرعة والاستمرار غير مضمونين، وقد يجرّب التطبيق سيرفرات بديلة من نفس الدولة فقط عند فشل المختار، ولن يبدّل الدولة دون علمك.")
                         .setPositiveButton("فهمت وأوافق", (d, w) -> {
                             VpnGateClient.setDisclosureAccepted(this, true);
                             connectVpnGate();
@@ -480,7 +485,7 @@ public class MainActivity extends Activity {
         if (session.isConnected()) session.disconnect(false);
         List<VpnGateClient.Server> cached = VpnGateClient.cached();
         if (cached != null && !cached.isEmpty()) {
-            ovpn.connect(buildCandidates(cached));
+            ovpn.connect(buildCandidates(cached), countryLabel());
             refresh();
             return;
         }
@@ -491,7 +496,7 @@ public class MainActivity extends Activity {
             public void onServers(List<VpnGateClient.Server> servers) {
                 if (!preparingServers) return;
                 preparingServers = false;
-                ovpn.connect(buildCandidates(servers));
+                ovpn.connect(buildCandidates(servers), countryLabel());
                 refresh();
             }
 
@@ -499,12 +504,20 @@ public class MainActivity extends Activity {
             public void onError(String message) {
                 if (!preparingServers) return;
                 preparingServers = false;
-                ovpn.connect(buildCandidates(null));
+                ovpn.connect(buildCandidates(null), countryLabel());
                 refresh();
             }
         });
     }
 
+    /**
+     * Selected server first, then alternatives from the SAME country
+     * only — never a silent country switch (user report 2026-12-17:
+     * chose the United States, got Japan). Up to 8 attempts total,
+     * 443/tcp first among alternatives, then score, then ping.
+     * If the live list is unavailable, only the selected server is
+     * tried; failure then names the chosen country.
+     */
     private List<OpenVpnSessionManager.Candidate> buildCandidates(
             List<VpnGateClient.Server> servers) {
         List<OpenVpnSessionManager.Candidate> candidates = new ArrayList<>();
@@ -512,23 +525,86 @@ public class MainActivity extends Activity {
         String selectedCode = VpnGateClient.selectedCode(this);
         candidates.add(new OpenVpnSessionManager.Candidate(
                 VpnGateClient.selectedLabel(this),
-                VpnGateClient.selectedConfigText(this), null));
-        if (servers == null) return candidates;
-        // Same country first, then best overall (list is score-sorted).
-        for (int pass = 0; pass < 2 && candidates.size() < MAX_ATTEMPTS; pass++) {
-            for (VpnGateClient.Server s : servers) {
-                if (candidates.size() >= MAX_ATTEMPTS) break;
-                if (s.host.equals(selectedHost)) continue;
-                boolean sameCountry = selectedCode != null
-                        && selectedCode.equalsIgnoreCase(s.countryCode);
-                if ((pass == 0) != sameCountry) continue;
-                String config = VpnGateClient.configText(s);
-                if (config == null) continue;
-                candidates.add(new OpenVpnSessionManager.Candidate(
-                        VpnGateClient.label(s), config, s));
-            }
+                VpnGateClient.selectedConfigText(this), null, selectedCode));
+        if (servers == null || selectedCode == null) return candidates;
+        // Pool: best-scored same-country servers (list is score-sorted),
+        // decoding only their remote port/proto for the 443 preference.
+        List<ServerSelection.Entry> pool = new ArrayList<>();
+        for (int i = 0; i < servers.size() && pool.size() < 40; i++) {
+            VpnGateClient.Server srv = servers.get(i);
+            if (!selectedCode.equalsIgnoreCase(srv.countryCode)) continue;
+            if (srv.host.equals(selectedHost)) continue;
+            String config = VpnGateClient.configText(srv);
+            if (config == null) continue;
+            int[] portProto = remotePortProto(config);
+            pool.add(new ServerSelection.Entry(srv.host, srv.countryCode,
+                    srv.score, srv.pingMs, portProto[0],
+                    portProto[1] == 1 ? "udp" : "tcp", i));
+        }
+        for (ServerSelection.Entry e : ServerSelection.alternatives(
+                selectedCode, selectedHost, pool, MAX_ATTEMPTS - 1)) {
+            VpnGateClient.Server srv = servers.get(e.index);
+            String config = VpnGateClient.configText(srv);
+            if (config == null) continue;
+            candidates.add(new OpenVpnSessionManager.Candidate(
+                    VpnGateClient.label(srv), config, srv, selectedCode));
         }
         return candidates;
+    }
+
+    /** {port, isUdp?1:0} from the first remote/proto lines of a config. */
+    private static int[] remotePortProto(String config) {
+        int port = 0;
+        int udp = 0;
+        for (String raw : config.split("\\R")) {
+            String line = raw.trim();
+            if (line.startsWith("remote ")) {
+                String[] parts = line.split("\\s+");
+                if (parts.length >= 3) {
+                    try {
+                        port = Integer.parseInt(parts[2]);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                if (parts.length >= 4
+                        && parts[3].toLowerCase(java.util.Locale.ROOT)
+                                .startsWith("udp")) {
+                    udp = 1;
+                }
+            } else if (line.startsWith("proto ")
+                    && line.substring(6).trim().toLowerCase(
+                            java.util.Locale.ROOT).startsWith("udp")) {
+                udp = 1;
+            }
+        }
+        return new int[]{port, udp};
+    }
+
+    /** Arabic name of the chosen country for status/failure text. */
+    private String countryLabel() {
+        String code = VpnGateClient.selectedCode(this);
+        String country = VpnGateClient.selectedCountry(this);
+        if (code == null) return country != null ? country : "";
+        switch (code.toUpperCase(java.util.Locale.ROOT)) {
+            case "US": return "الولايات المتحدة";
+            case "JP": return "اليابان";
+            case "KR": return "كوريا الجنوبية";
+            case "DE": return "ألمانيا";
+            case "GB": return "بريطانيا";
+            case "FR": return "فرنسا";
+            case "NL": return "هولندا";
+            case "CA": return "كندا";
+            case "AU": return "أستراليا";
+            case "SG": return "سنغافورة";
+            case "IN": return "الهند";
+            case "BR": return "البرازيل";
+            case "RU": return "روسيا";
+            case "TR": return "تركيا";
+            case "AE": return "الإمارات";
+            case "SA": return "السعودية";
+            case "EG": return "مصر";
+            default: return country != null ? country : code;
+        }
     }
 
     private void requestVpnPermissionThenConnect() {

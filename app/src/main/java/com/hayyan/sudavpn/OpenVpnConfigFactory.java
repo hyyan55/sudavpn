@@ -32,8 +32,20 @@ import java.util.regex.Pattern;
  *   across restarts, reneg-sec 3600 with a generous 120s hand-window
  *   and 3600s tran-window so hourly rekeying does not drop the
  *   tunnel, and NO connect-retry-max so the core keeps retrying;
- *   the app-level 20s attempt timeout still bounds the first connect
+ *   the app-level attempt timeout still bounds the first connect
  *   so failover to another server stays fast.
+ * - Routing (v0.3.4, user report: IP did not change): VPN Gate
+ *   configs carry no redirect-gateway of their own and rely on the
+ *   server push; if a volunteer server pushes no routes, the tunnel
+ *   comes up with no default route and traffic keeps the real IP.
+ *   We therefore strip any redirect-gateway/route-nopull/dhcp-option
+ *   from the served text and add exactly one
+ *   `redirect-gateway def1` (0.0.0.0/1 + 128.0.0.0/1 through the
+ *   tunnel) plus explicit DNS servers, so all traffic and DNS go
+ *   through the tunnel regardless of what the server pushes. The
+ *   library installs the core's routes/DNS into the Android
+ *   VpnService builder (addRoute/addDnsServer in OpenVPNService),
+ *   verified in the 1.1.3 bytecode 2026-12-17.
  * Certificates and all other directives are kept exactly as served.
  */
 final class OpenVpnConfigFactory {
@@ -138,6 +150,11 @@ final class OpenVpnConfigFactory {
         out.append("hand-window 120\n");
         out.append("tran-window 3600\n");
         out.append("tls-timeout 10\n");
+        // All traffic + DNS through the tunnel, exactly once (any
+        // served copies were stripped above), independent of push.
+        out.append("redirect-gateway def1\n");
+        out.append("dhcp-option DNS 1.1.1.1\n");
+        out.append("dhcp-option DNS 8.8.8.8\n");
         out.append("<auth-user-pass>\nvpn\nvpn\n</auth-user-pass>\n");
         return out.toString();
     }
@@ -148,7 +165,9 @@ final class OpenVpnConfigFactory {
                 "connect-retry", "resolv-retry", "auth-user-pass",
                 "verb ", "verb\t", "keepalive", "ping", "ping-exit",
                 "inactive", "persist-", "reneg-", "hand-window",
-                "tran-window", "tls-timeout", "explicit-exit-notify"
+                "tran-window", "tls-timeout", "explicit-exit-notify",
+                "redirect-gateway", "route-nopull", "dhcp-option",
+                "block-outside-dns"
         };
         for (String d : dropped) {
             if (lowerTrimmed.startsWith(d)) return true;
