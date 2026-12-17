@@ -26,7 +26,7 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Generate launcher icons
         run: |
@@ -47,8 +47,8 @@ jobs:
             echo "SudaVPN v0.5.0 test build (debug-signed)"
             echo "size_bytes=$(stat -c%s dist/SudaVPN-v0.5.0.apk)"
             sha256sum dist/SudaVPN-v0.5.0.apk
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/SudaVPN-v0.5.0.apk
-            "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/SudaVPN-v0.5.0.apk | head -20
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/SudaVPN-v0.5.0.apk
+            "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging dist/SudaVPN-v0.5.0.apk | head -20
             echo "--- apk contents (icons/native/manifest) ---"
             unzip -l dist/SudaVPN-v0.5.0.apk | grep -E 'mipmap|lib/|AndroidManifest|classes' || true
           } | tee dist/verification.txt
@@ -58,7 +58,7 @@ jobs:
         env:
           FIXED_SIGNER_SHA256: dea5853bc5d167fa07b7b814e3a15a621333f1327048085ba0a621cc8bfa0bd0
         run: |
-          SIGNER=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/SudaVPN-v0.5.0.apk | grep -i "certificate SHA-256 digest" | head -1 | awk '{print $NF}')
+          SIGNER=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/SudaVPN-v0.5.0.apk | grep -i "certificate SHA-256 digest" | head -1 | awk '{print $NF}')
           echo "CI APK signer: $SIGNER"
           echo "Fixed release signer: $FIXED_SIGNER_SHA256"
           echo "::warning::CI APK is debug-signed and NOT deliverable; re-sign with the fixed release key before delivery."
