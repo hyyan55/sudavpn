@@ -16,7 +16,7 @@ public class SettingsActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = Ui.column(this);
 
-        root.addView(Ui.text(this, "الإعدادات", 24, Ui.WHITE, true));
+        root.addView(Ui.text(this, "الإعدادات", 24, Ui.INK, true));
         Ui.space(root, this, 16);
 
         root.addView(sectionLabel("الاتصال"));
@@ -37,12 +37,14 @@ public class SettingsActivity extends Activity {
         Ui.space(root, this, 24);
         root.addView(sectionLabel("عن التطبيق"));
         LinearLayout about = Ui.card(this);
-        about.addView(Ui.text(this, "SudaVPN", 17, Ui.WHITE, true));
+        about.addView(Ui.text(this, "SudaVPN", 17, Ui.INK, true));
         Ui.space(about, this, 4);
         about.addView(Ui.text(this,
-                "الإصدار 0.2.0 (نسخة اختبار)\n"
+                "الإصدار 0.3.0 (نسخة اختبار)\n"
+                        + "مفتوح المصدر بترخيص AGPLv3: github.com/hyyan55/sudavpn\n"
                         + "سيرفرات VPN Gate مصدرها القائمة العامة لمشروع VPN Gate الأكاديمي، "
-                        + "جامعة تسوكوبا، اليابان، ويديرها متطوعون.",
+                        + "جامعة تسوكوبا، اليابان، ويديرها متطوعون. "
+                        + "أعلام الدول من Flagpedia (ملكية عامة).",
                 14, Ui.MUTED, false));
         root.addView(about);
 
@@ -63,7 +65,7 @@ public class SettingsActivity extends Activity {
         row.addView(Ui.icon(this, iconRes, Ui.MUTED, 24));
         Ui.spaceH(row, this, 14);
         LinearLayout texts = Ui.column(this);
-        texts.addView(Ui.text(this, title, 16, Ui.WHITE, false));
+        texts.addView(Ui.text(this, title, 16, Ui.INK, false));
         texts.addView(Ui.text(this, subtitle, 13, Ui.FAINT, false));
         row.addView(texts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

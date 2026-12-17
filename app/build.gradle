@@ -10,8 +10,8 @@ android {
         applicationId 'com.hayyan.sudavpn'
         minSdk 24
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode 3
+        versionName '0.3.0'
     }
 
     buildTypes {
@@ -36,5 +36,11 @@ android {
 
 dependencies {
     implementation 'com.wireguard.android:tunnel:1.0.20260102'
+    // OpenVPN engine for VPN Gate servers. This artifact claims Apache-2.0
+    // in its POM but bundles ics-openvpn (GPLv2) code and the OpenVPN3
+    // (AGPLv3) core, so SudaVPN is published under AGPLv3; see NOTICE.
+    implementation 'io.github.tim06:openvpn:1.1.3'
+    implementation 'io.github.tim06:basevpnprotocols:1.1.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 }

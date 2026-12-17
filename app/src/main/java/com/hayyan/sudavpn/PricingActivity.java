@@ -30,7 +30,7 @@ public class PricingActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = Ui.column(this);
 
-        root.addView(Ui.text(this, "الباقات", 24, Ui.WHITE, true));
+        root.addView(Ui.text(this, "الباقات", 24, Ui.INK, true));
         Ui.space(root, this, 4);
         root.addView(Ui.text(this,
                 "المدفوع: بيانات غير محدودة على سيرفرات SudaVPN، دول كثيرة، بدون إعلانات.",
@@ -43,7 +43,7 @@ public class PricingActivity extends Activity {
         freeRow.addView(Ui.icon(this, R.drawable.ic_globe, Ui.GREEN, 26));
         Ui.spaceH(freeRow, this, 12);
         LinearLayout freeTexts = Ui.column(this);
-        freeTexts.addView(Ui.text(this, "المجاني", 16, Ui.WHITE, true));
+        freeTexts.addView(Ui.text(this, "المجاني", 16, Ui.INK, true));
         freeTexts.addView(Ui.text(this,
                 "سيرفرات VPN Gate بدون حد بيانات، وحصة 100MB يومياً "
                         + "على إعدادك الخاص مع +30MB لكل إعلان مكتمل",
@@ -83,7 +83,7 @@ public class PricingActivity extends Activity {
 
         LinearLayout texts = Ui.column(this);
         LinearLayout titleRow = Ui.row(this);
-        titleRow.addView(Ui.text(this, plan.name, 16, Ui.WHITE, true));
+        titleRow.addView(Ui.text(this, plan.name, 16, Ui.INK, true));
         if (plan.badge != null) {
             Ui.spaceH(titleRow, this, 8);
             titleRow.addView(Ui.badge(this, plan.badge, Ui.GREEN_TINT, Ui.GREEN));
@@ -94,7 +94,7 @@ public class PricingActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout priceCol = Ui.column(this);
-        TextView price = Ui.number(this, plan.price, 20, Ui.WHITE, true);
+        TextView price = Ui.number(this, plan.price, 20, Ui.INK, true);
         priceCol.addView(price);
         TextView currency = Ui.text(this, "جنيه", 12, Ui.FAINT, false);
         currency.setGravity(android.view.Gravity.CENTER);

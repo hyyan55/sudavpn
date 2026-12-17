@@ -1,0 +1,38 @@
+SudaVPN
+Copyright (C) 2026 Hayyan Mohamed
+
+SudaVPN is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, version 3 of the License. See the
+LICENSE file for the full text. Source code:
+https://github.com/hyyan55/sudavpn
+
+Third-party components
+----------------------
+
+OpenVPN engine (io.github.tim06:openvpn 1.1.3 and
+io.github.tim06:basevpnprotocols 1.1.1, from Maven Central).
+The artifact metadata claims Apache-2.0, but inspection of the AAR
+shows it bundles code derived from ics-openvpn (OpenVPN for Android)
+by Arne Schwabe, licensed under the GNU General Public License
+version 2, and the OpenVPN3 client core (libovpn3), licensed under
+the GNU Affero General Public License version 3. SudaVPN therefore
+treats this component as GPLv2/AGPLv3, not Apache-2.0, and the whole
+application is published under AGPLv3.
+  ics-openvpn source: https://github.com/schwabe/ics-openvpn
+  OpenVPN3 source:    https://github.com/OpenVPN/openvpn3
+
+WireGuard tunnel library (com.wireguard.android:tunnel), MIT License.
+  Source: https://git.zx2c4.com/wireguard-android
+
+VPN Gate free server list: VPN Gate Academic Experiment Project,
+Graduate School of the University of Tsukuba, Japan. The project
+invites building client apps from its public CSV list
+(https://www.vpngate.net/api/iphone/). Servers are volunteer-run
+relays; VPN Gate keeps connection logs for three months or more and
+each relay keeps packet-header logs for at least two weeks. Access
+to VPN Gate servers is free and is never sold by SudaVPN.
+
+Country flag images: Flagpedia / FlagCDN (https://flagcdn.com),
+stated by Flagpedia to be public domain and completely free for
+commercial and non-commercial use, including mobile apps.

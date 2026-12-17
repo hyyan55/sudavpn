@@ -16,32 +16,32 @@ public class DisclosureActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = Ui.column(this);
 
-        root.addView(Ui.text(this, "قبل أول اتصال", 24, Ui.WHITE, true));
+        root.addView(Ui.text(this, "قبل أول اتصال", 24, Ui.INK, true));
         Ui.space(root, this, 10);
 
-        root.addView(Ui.text(this, "ماذا يفعل SudaVPN؟", 17, Ui.WHITE, true));
+        root.addView(Ui.text(this, "ماذا يفعل SudaVPN؟", 17, Ui.INK, true));
         root.addView(Ui.text(this,
                 "ينشئ التطبيق نفقاً مشفراً (WireGuard) بين جهازك والسيرفر الذي تتصل به، "
                         + "فيمر اتصالك عبر ذلك السيرفر وترى المواقع عنوان IP الخاص بالسيرفر بدل عنوانك الحقيقي. "
                         + "التطبيق نفسه مستثنى من النفق، فلا تمر حركته عبر السيرفر ولا تُحسب من حصتك.",
-                16, Ui.WHITE, false));
+                16, Ui.INK, false));
         Ui.space(root, this, 14);
 
-        root.addView(Ui.text(this, "ما البيانات التي يراها مشغّل السيرفر؟", 17, Ui.WHITE, true));
+        root.addView(Ui.text(this, "ما البيانات التي يراها مشغّل السيرفر؟", 17, Ui.INK, true));
         root.addView(Ui.text(this,
                 "مشغّل السيرفر الذي تتصل به (صاحب الإعداد الذي استوردته) يمكنه رؤية عنوان IP الحقيقي لجهازك، "
                         + "ووقت الاتصال وحجم البيانات، والعناوين التي تتصل بها عبر النفق. "
                         + "المحتوى المشفر أصلاً (مثل HTTPS) يبقى مشفراً ولا يراه المشغّل. "
                         + "استخدم فقط إعدادات من جهة تثق بها.",
-                16, Ui.WHITE, false));
+                16, Ui.INK, false));
         Ui.space(root, this, 14);
 
-        root.addView(Ui.text(this, "في هذه النسخة التجريبية", 17, Ui.WHITE, true));
+        root.addView(Ui.text(this, "في هذه النسخة التجريبية", 17, Ui.INK, true));
         root.addView(Ui.text(this,
                 "سيرفرات SudaVPN لم تُطلق بعد، والاتصال يكون بإعدادك الخاص فقط. "
                         + "حصتك المجانية (100MB يومياً +30MB لكل إعلان مكتمل) تُحسب محلياً على جهازك في هذه النسخة، "
                         + "وإعدادك المحفوظ يبقى على جهازك ولا يُرسل لأي جهة.",
-                16, Ui.WHITE, false));
+                16, Ui.INK, false));
         Ui.space(root, this, 14);
 
         root.addView(Ui.text(this,

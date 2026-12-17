@@ -76,7 +76,7 @@ final class VpnGateClient {
         HttpURLConnection conn = (HttpURLConnection) new URL(LIST_URL).openConnection();
         conn.setConnectTimeout(20_000);
         conn.setReadTimeout(60_000);
-        conn.setRequestProperty("User-Agent", "SudaVPN/0.2.0 (Android; VPN Gate client)");
+        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.0 (Android; VPN Gate client)");
         conn.setRequestProperty("Accept", "text/csv, text/plain");
         int code = conn.getResponseCode();
         if (code != 200) throw new Exception("رد الخادم برمز " + code);
@@ -150,7 +150,36 @@ final class VpnGateClient {
                 .putString("sel_code", s.countryCode)
                 .putInt("sel_ping", s.pingMs)
                 .putLong("sel_speed", s.speedBps)
+                .putString("sel_config", s.configBase64)
                 .apply();
+    }
+
+    static String selectedCountry(Context c) {
+        return prefs(c).getString("sel_country", null);
+    }
+
+    static String selectedCode(Context c) {
+        return prefs(c).getString("sel_code", null);
+    }
+
+    static String selectedHost(Context c) {
+        return prefs(c).getString("sel_host", null);
+    }
+
+    /** Decoded .ovpn text of the selected server, or null. */
+    static String selectedConfigText(Context c) {
+        String b64 = prefs(c).getString("sel_config", null);
+        if (b64 == null || b64.isEmpty()) return null;
+        try {
+            byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+            return new String(bytes, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static boolean hasSelected(Context c) {
+        return selectedHost(c) != null;
     }
 
     static String selectedLabel(Context c) {

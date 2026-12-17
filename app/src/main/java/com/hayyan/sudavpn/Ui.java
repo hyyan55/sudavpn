@@ -18,25 +18,27 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * SudaVPN design system (v0.2.0 redesign).
- * One calm dark surface, Sudan-flag colors used sparingly:
- * green = connected / primary action, red = disconnect / warning only,
- * white = text. No gradients, no glows, no emoji; vector icons only.
+ * SudaVPN design system (v0.3.0 light redesign, user order 2026-12-17:
+ * "make it light and more polished, add country flags").
+ * Clean light background, white surfaces with thin borders and very
+ * light shadows, dark readable text, Sudan green for the primary
+ * action / connected state, red for warnings only. No loud gradients,
+ * no glows, no emoji; vector icons and real flag images only.
  * Spacing on an 8dp grid, one corner radius family, ripple press states.
  */
 final class Ui {
-    static final int BG = Color.parseColor("#0B0F0C");
-    static final int SURFACE = Color.parseColor("#121713");
-    static final int SURFACE_2 = Color.parseColor("#171E18");
-    static final int BORDER = Color.parseColor("#232B25");
-    static final int GREEN = Color.parseColor("#00A651");
-    static final int GREEN_DARK = Color.parseColor("#007A3D");
-    static final int GREEN_TINT = Color.parseColor("#0E2A1A");
-    static final int RED = Color.parseColor("#D21034");
-    static final int RED_TINT = Color.parseColor("#2E0E15");
-    static final int WHITE = Color.parseColor("#F2F5F2");
-    static final int MUTED = Color.parseColor("#9AA79D");
-    static final int FAINT = Color.parseColor("#67736A");
+    static final int BG = Color.parseColor("#F5F7F5");
+    static final int SURFACE = Color.parseColor("#FFFFFF");
+    static final int SURFACE_2 = Color.parseColor("#EDF1ED");
+    static final int BORDER = Color.parseColor("#DFE6DF");
+    static final int GREEN = Color.parseColor("#007A3D");
+    static final int GREEN_DARK = Color.parseColor("#006633");
+    static final int GREEN_TINT = Color.parseColor("#E2F2E8");
+    static final int RED = Color.parseColor("#C8102E");
+    static final int RED_TINT = Color.parseColor("#FBE9ED");
+    static final int INK = Color.parseColor("#14201A");
+    static final int MUTED = Color.parseColor("#55665B");
+    static final int FAINT = Color.parseColor("#84948A");
 
     static final int CARD = SURFACE;
     static final int CARD_BORDER = BORDER;
@@ -92,7 +94,7 @@ final class Ui {
         LinearLayout bar = row(a);
         bar.setPadding(dp(a, 16), dp(a, 14), dp(a, 16), dp(a, 10));
         if (showBack) {
-            bar.addView(iconButton(a, R.drawable.ic_back, WHITE, v -> a.finish()));
+            bar.addView(iconButton(a, R.drawable.ic_back, INK, v -> a.finish()));
             spaceH(bar, a, 8);
         } else {
             ImageView logo = new ImageView(a);
@@ -101,7 +103,7 @@ final class Ui {
             bar.addView(logo, new LinearLayout.LayoutParams(s, s));
             spaceH(bar, a, 10);
         }
-        TextView t = text(a, title, 19, WHITE, true);
+        TextView t = text(a, title, 19, INK, true);
         bar.addView(t, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return bar;
@@ -165,7 +167,7 @@ final class Ui {
 
     static RippleDrawable ripple(Activity a, int bgColor, int radiusDp) {
         return new RippleDrawable(
-                ColorStateList.valueOf(Color.parseColor("#33FFFFFF")),
+                ColorStateList.valueOf(Color.parseColor("#1A007A3D")),
                 rounded(a, bgColor, radiusDp), null);
     }
 
@@ -174,6 +176,7 @@ final class Ui {
         GradientDrawable bg = rounded(a, SURFACE, 16);
         bg.setStroke(Math.max(1, dp(a, 1)), BORDER);
         l.setBackground(bg);
+        l.setElevation(dp(a, 2));
         int p = dp(a, 16);
         l.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -230,7 +233,7 @@ final class Ui {
     }
 
     static Button secondaryButton(Activity a, String s) {
-        return button(a, s, SURFACE_2, WHITE);
+        return button(a, s, SURFACE_2, INK);
     }
 
     static ImageView icon(Activity a, int res, int tint, int sizeDp) {
@@ -251,6 +254,14 @@ final class Ui {
         iv.setBackground(ripple(a, Color.TRANSPARENT, 20));
         iv.setOnClickListener(click);
         return iv;
+    }
+
+    /** Card background that shows whether it is the current source. */
+    static RippleDrawable sourceCardBg(Activity a, boolean selected) {
+        GradientDrawable bg = rounded(a, SURFACE, 16);
+        bg.setStroke(dp(a, selected ? 2 : 1), selected ? GREEN : BORDER);
+        return new RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#1A007A3D")), bg, null);
     }
 
     /** Small clean badge, e.g. a country code. */

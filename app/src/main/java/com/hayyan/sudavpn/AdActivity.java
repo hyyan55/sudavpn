@@ -52,7 +52,7 @@ public class AdActivity extends Activity {
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        TextView adLabel = Ui.text(this, "إعلان", 14, Ui.WHITE, true);
+        TextView adLabel = Ui.text(this, "إعلان", 14, Ui.INK, true);
         GradientDrawable labelBg = new GradientDrawable();
         labelBg.setColor(Ui.SURFACE_2);
         labelBg.setCornerRadius(Ui.dp(this, 10));
@@ -65,7 +65,7 @@ public class AdActivity extends Activity {
         Button closeButton = new Button(this);
         closeButton.setText("إغلاق");
         closeButton.setTextSize(18);
-        closeButton.setTextColor(Ui.WHITE);
+        closeButton.setTextColor(Ui.INK);
         closeButton.setAllCaps(false);
         GradientDrawable closeBg = new GradientDrawable();
         closeBg.setCornerRadius(Ui.dp(this, 22));
@@ -81,7 +81,7 @@ public class AdActivity extends Activity {
         LinearLayout creative = Ui.card(this);
         creative.setGravity(Gravity.CENTER_HORIZONTAL);
         Ui.space(creative, this, 26);
-        creative.addView(Ui.centered(this, "أكاديمية بوصلة", 30, Ui.WHITE, true));
+        creative.addView(Ui.centered(this, "أكاديمية بوصلة", 30, Ui.INK, true));
         creative.addView(Ui.centered(this, "للذكاء الاصطناعي", 20, Ui.MUTED, false));
         Ui.space(creative, this, 12);
         creative.addView(Ui.centered(this, "وجّه فكرتك نحو المستقبل", 19, Ui.MUTED, false));
@@ -93,7 +93,7 @@ public class AdActivity extends Activity {
         root.addView(creative);
 
         Ui.space(root, this, 18);
-        countdownText = Ui.centered(this, "", 17, Ui.WHITE, true);
+        countdownText = Ui.centered(this, "", 17, Ui.INK, true);
         root.addView(countdownText);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);

@@ -2,6 +2,7 @@ package com.hayyan.sudavpn;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.Editable;
@@ -36,7 +37,7 @@ public class ServersActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = Ui.column(this);
 
-        root.addView(Ui.text(this, "سيرفرات مجانية", 24, Ui.WHITE, true));
+        root.addView(Ui.text(this, "سيرفرات مجانية", 24, Ui.INK, true));
         Ui.space(root, this, 4);
         root.addView(Ui.text(this,
                 "قائمة حية من مشروع VPN Gate الأكاديمي (جامعة تسوكوبا، اليابان). "
@@ -48,10 +49,13 @@ public class ServersActivity extends Activity {
         searchInput = new EditText(this);
         searchInput.setHint("ابحث بالدولة أو اسم السيرفر");
         searchInput.setHintTextColor(Ui.FAINT);
-        searchInput.setTextColor(Ui.WHITE);
+        searchInput.setTextColor(Ui.INK);
         searchInput.setTextSize(15);
         searchInput.setSingleLine(true);
-        searchInput.setBackground(Ui.rounded(this, Ui.SURFACE, 14));
+        android.graphics.drawable.GradientDrawable searchBg =
+                Ui.rounded(this, Ui.SURFACE, 14);
+        searchBg.setStroke(Ui.dp(this, 1), Ui.BORDER);
+        searchInput.setBackground(searchBg);
         int pad = Ui.dp(this, 14);
         searchInput.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 12));
         searchInput.addTextChangedListener(new TextWatcher() {
@@ -127,7 +131,7 @@ public class ServersActivity extends Activity {
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.addView(Ui.icon(this, R.drawable.ic_globe, Ui.FAINT, 36));
         Ui.space(card, this, 12);
-        card.addView(Ui.centered(this, "تعذّر جلب قائمة السيرفرات", 17, Ui.WHITE, true));
+        card.addView(Ui.centered(this, "تعذّر جلب قائمة السيرفرات", 17, Ui.INK, true));
         Ui.space(card, this, 6);
         card.addView(Ui.centered(this,
                 "تحقق من اتصالك بالإنترنت ثم حاول مرة أخرى.\n" + message,
@@ -167,12 +171,11 @@ public class ServersActivity extends Activity {
         row.setBackground(Ui.ripple(this, Color.TRANSPARENT, 12));
         row.setOnClickListener(v -> onServerTapped(s));
 
-        row.addView(Ui.badge(this, s.countryCode.isEmpty() ? "—" : s.countryCode,
-                Ui.GREEN_TINT, Ui.GREEN));
+        row.addView(FlagLoader.flagView(this, s.countryCode, 46));
         Ui.spaceH(row, this, 12);
 
         LinearLayout texts = Ui.column(this);
-        texts.addView(Ui.text(this, s.country, 16, Ui.WHITE, true));
+        texts.addView(Ui.text(this, s.country, 16, Ui.INK, true));
         texts.addView(Ui.number(this, s.host + " • " + s.sessions + " جلسة",
                 12, Ui.FAINT, false));
         ((TextView) texts.getChildAt(1)).setGravity(Gravity.START);
@@ -181,11 +184,14 @@ public class ServersActivity extends Activity {
 
         LinearLayout metrics = Ui.column(this);
         metrics.setGravity(Gravity.CENTER);
-        metrics.addView(Ui.number(this, s.pingLabel(), 14, Ui.WHITE, true));
+        metrics.addView(Ui.number(this, s.pingLabel(), 14, Ui.INK, true));
         metrics.addView(Ui.number(this, s.speedLabel(), 12, Ui.MUTED, false));
         row.addView(metrics);
         Ui.spaceH(row, this, 4);
-        row.addView(Ui.icon(this, R.drawable.ic_chevron, Ui.FAINT, 20));
+        boolean isSelected = s.host.equals(VpnGateClient.selectedHost(this));
+        row.addView(Ui.icon(this,
+                isSelected ? R.drawable.ic_check : R.drawable.ic_chevron,
+                isSelected ? Ui.GREEN : Ui.FAINT, 20));
 
         LinearLayout wrap = Ui.column(this);
         if (!first) wrap.addView(Ui.divider(this));
@@ -220,14 +226,13 @@ public class ServersActivity extends Activity {
 
     private void selectServer(VpnGateClient.Server s) {
         VpnGateClient.saveSelected(this, s);
-        new AlertDialog.Builder(this)
-                .setTitle("تم اختيار السيرفر")
-                .setMessage(s.country + " (" + s.countryCode + ") • " + s.host + "\n\n"
-                        + "الاتصال الفعلي بسيرفرات VPN Gate يحتاج محرك OpenVPN، "
-                        + "وهو غير مضمّن في هذه النسخة بعد بسبب قرار ترخيص لم يُحسم. "
-                        + "لن ندّعي اتصالاً غير حقيقي.\n\n"
-                        + "حتى يُفعَّل، يمكنك الاتصال بإعداد WireGuard الخاص بك من الشاشة الرئيسية.")
-                .setPositiveButton("حسناً", null)
-                .show();
+        ConnectionSource.set(this, ConnectionSource.VPN_GATE);
+        // Back home immediately: it shows "جاهز للاتصال — الدولة/السيرفر"
+        // with this server as the current source. No dialog, no loop.
+        Intent home = new Intent(this, MainActivity.class);
+        home.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(home);
+        finish();
     }
 }

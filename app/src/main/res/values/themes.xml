@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SudaVPN" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0B0F0C</item>
-        <item name="android:statusBarColor">#0B0F0C</item>
-        <item name="android:navigationBarColor">#0B0F0C</item>
-        <item name="android:colorAccent">#00A651</item>
-        <item name="android:textColorPrimary">#FFFFFF</item>
-        <item name="android:textColorSecondary">#9AA79D</item>
+    <style name="Theme.SudaVPN" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F7F5</item>
+        <item name="android:statusBarColor">#F5F7F5</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#007A3D</item>
+        <item name="android:textColorPrimary">#14201A</item>
+        <item name="android:textColorSecondary">#55665B</item>
         <item name="android:fontFamily">sans</item>
     </style>
 </resources>

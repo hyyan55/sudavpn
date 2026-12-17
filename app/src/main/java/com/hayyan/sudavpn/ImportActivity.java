@@ -24,7 +24,7 @@ public class ImportActivity extends Activity {
         super.onCreate(savedInstanceState);
         LinearLayout root = Ui.column(this);
 
-        root.addView(Ui.text(this, "إعداد WireGuard الخاص", 24, Ui.WHITE, true));
+        root.addView(Ui.text(this, "إعداد WireGuard الخاص", 24, Ui.INK, true));
         Ui.space(root, this, 6);
         root.addView(Ui.text(this,
                 "الصق نص إعداد WireGuard الخاص بك كاملاً. سيتم التحقق منه فعلياً قبل الحفظ، ويُحفظ محلياً على جهازك فقط.",
@@ -34,7 +34,7 @@ public class ImportActivity extends Activity {
         configInput = new EditText(this);
         configInput.setHint("[Interface]\nPrivateKey = ...\nAddress = ...\n\n[Peer]\nPublicKey = ...\nEndpoint = ...");
         configInput.setHintTextColor(Ui.MUTED);
-        configInput.setTextColor(Ui.WHITE);
+        configInput.setTextColor(Ui.INK);
         configInput.setTextSize(13);
         configInput.setTypeface(Typeface.MONOSPACE);
         configInput.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -113,6 +113,7 @@ public class ImportActivity extends Activity {
         }
         errorText.setVisibility(View.GONE);
         ConfigStore.save(this, text.trim());
+        ConnectionSource.set(this, ConnectionSource.OWN);
         Toast.makeText(this, "تم حفظ الإعداد بنجاح", Toast.LENGTH_SHORT).show();
         finish();
     }
