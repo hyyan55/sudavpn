@@ -3,6 +3,7 @@ package com.hayyan.sudavpn;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.wireguard.config.BadConfigException;
 import com.wireguard.config.Config;
 import com.wireguard.config.Interface;
 
@@ -80,15 +81,19 @@ final class ConfigStore {
      * so the app's own traffic (ads, quota checks) uses the real connection
      * and is not counted against the VPN quota.
      */
-    static Config withSelfExcluded(Config original, String ownPackage) {
+    static Config withSelfExcluded(Config original, String ownPackage) throws BadConfigException {
         Interface iface = original.getInterface();
         Interface.Builder builder = new Interface.Builder()
                 .setKeyPair(iface.getKeyPair())
                 .addAddresses(iface.getAddresses())
                 .addDnsServers(iface.getDnsServers())
                 .addDnsSearchDomains(iface.getDnsSearchDomains());
-        iface.getListenPort().ifPresent(builder::setListenPort);
-        iface.getMtu().ifPresent(builder::setMtu);
+        if (iface.getListenPort().isPresent()) {
+            builder.setListenPort(iface.getListenPort().get());
+        }
+        if (iface.getMtu().isPresent()) {
+            builder.setMtu(iface.getMtu().get());
+        }
 
         Set<String> included = new LinkedHashSet<>(iface.getIncludedApplications());
         if (!included.isEmpty()) {
