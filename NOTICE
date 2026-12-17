@@ -43,9 +43,11 @@ Central), BSD 3-Clause License. It bundles the Tor daemon
 (BSD 3-Clause, The Tor Project), OpenSSL (Apache License 2.0),
 libevent (BSD 3-Clause), zlib (zlib License) and zstd
 (BSD 3-Clause). Tor GeoIP data files (geoip/geoip6) are fetched at
-build time from the tor-0.4.9.8 tag of the Tor source, converted
-from the IPFire Location database as stated in the files
-themselves. Access to the Tor network is free and is never sold
+build time from the official Tor 0.4.9.8 source tarball at
+https://dist.torproject.org/tor-0.4.9.8.tar.gz and verified
+against pinned SHA-256 hashes. The data is converted from the
+IPFire Location database under CC BY-SA 4.0, as stated in the
+files themselves. Access to the Tor network is free and is never sold
 by SudaVPN.
   tor-android source: https://github.com/guardianproject/tor-android
   Tor source:         https://gitlab.torproject.org/tpo/core/tor

@@ -72,9 +72,11 @@ tasks.register('downloadHevSocks5Tunnel') {
 }
 
 // Tor GeoIP data for ExitNodes {cc}: tor-android does not bundle
-// geoip/geoip6, so fetch Tor's own files from the tor-0.4.9.8 tag
-// (newer country data than the embedded 0.4.8.21 core) into
-// generated assets, SHA-256 pinned.
+// geoip/geoip6. GitLab raw returns 403 to CI, so fetch Tor's official
+// source tarball from dist.torproject.org, verify its pinned SHA-256,
+// extract src/config/geoip{,6}, and verify each file's pinned SHA-256.
+// Data is converted from the IPFire Location database (CC BY-SA 4.0,
+// as stated in the files); see NOTICE.
 def torGeoipDir = layout.buildDirectory.dir('generated/torGeoip/assets')
 tasks.register('downloadTorGeoip') {
     outputs.dir(torGeoipDir)
@@ -83,28 +85,55 @@ tasks.register('downloadTorGeoip') {
                 'geoip' : 'a28fc05771dfb2832d2aa805225a2ad52ce3946b3d8c08b211fc6509b97caa7a',
                 'geoip6': '2f74a5485c6921afa54ec507ff9eaf9894de7674a2ae56c3078c576ff4819667',
         ]
-        def dir = torGeoipDir.get().asFile
-        dir.mkdirs()
-        expected.each { name, sha ->
-            def target = new File(dir, name)
-            def url = new URL('https://gitlab.torproject.org/tpo/core/tor'
-                    + '/-/raw/tor-0.4.9.8/src/config/' + name)
-            url.openStream().withCloseable { input ->
-                target.withOutputStream { output -> output << input }
-            }
+        def sha256Of = { File f ->
             def digest = java.security.MessageDigest.getInstance('SHA-256')
-            target.withInputStream { input ->
+            f.withInputStream { input ->
                 byte[] buffer = new byte[8192]
                 int read
                 while ((read = input.read(buffer)) != -1) {
                     digest.update(buffer, 0, read)
                 }
             }
-            def actual = digest.digest()
-                    .collect { String.format('%02x', it) }.join('')
+            digest.digest().collect { String.format('%02x', it) }.join('')
+        }
+        def workDir = layout.buildDirectory.dir('generated/torGeoip/work')
+                .get().asFile
+        workDir.mkdirs()
+        def tarball = new File(workDir, 'tor-0.4.9.8.tar.gz')
+        def url = new URL('https://dist.torproject.org/tor-0.4.9.8.tar.gz')
+        url.openStream().withCloseable { input ->
+            tarball.withOutputStream { output -> output << input }
+        }
+        def tarballSha = sha256Of(tarball)
+        def expectedTarballSha =
+                'ac1f394e2dd2ab0877d27d928fd0d9e86662fe3ca6afdffb9fd9b6f0f96d05de'
+        if (tarballSha != expectedTarballSha) {
+            throw new GradleException('Tor source tarball SHA-256 mismatch: '
+                    + "${tarballSha} != ${expectedTarballSha}")
+        }
+        ant.untar(src: tarball, dest: workDir, compression: 'gzip') {
+            patternset {
+                include(name: 'tor-0.4.9.8/src/config/geoip')
+                include(name: 'tor-0.4.9.8/src/config/geoip6')
+            }
+        }
+        def dir = torGeoipDir.get().asFile
+        dir.mkdirs()
+        expected.each { name, sha ->
+            def extracted = new File(workDir,
+                    "tor-0.4.9.8/src/config/${name}")
+            if (!extracted.isFile()) {
+                throw new GradleException(
+                        "Tor ${name} missing from official tarball")
+            }
+            def actual = sha256Of(extracted)
             if (actual != sha) {
                 throw new GradleException(
                         "Tor ${name} SHA-256 mismatch: ${actual} != ${sha}")
+            }
+            def target = new File(dir, name)
+            target.withOutputStream { output ->
+                extracted.withInputStream { input -> output << input }
             }
         }
     }
