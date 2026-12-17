@@ -9,6 +9,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- hev-socks5-tunnel 2.20.0 AAR declares minSdk 29 while SudaVPN
+         supports minSdk 24 for VPN Gate/WireGuard. Override only this
+         library: on API 24-28 the Tor path fails explicitly if the
+         native engine cannot load, the rest of the app is unaffected.
+         Raising the whole app to minSdk 29 would drop older phones
+         from the already-working paths. -->
+    <uses-sdk tools:overrideLibrary="hev.socks5.tunnel" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -51,6 +59,10 @@
             android:name=".DisclosureActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".TorActivity"
+            android:exported="false" />
+
         <!-- SudaVPN's own OpenVPN VpnService (v0.4.0): runs the
              OpenVPN3 engine in-process with captured engine log and
              forced default routes. The tim06 library service is
@@ -76,6 +88,26 @@
         <service
             android:name="com.tim.openvpn.service.OpenVPNService"
             tools:node="remove" />
+
+        <!-- Tor VpnService (v0.5.0): TUN -> hev-socks5-tunnel -> Tor
+             local SOCKS5. TorService itself is declared by the
+             tor-android AAR manifest. -->
+        <service
+            android:name=".TorVpnService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn" />
+        </service>
 
         <!-- The WireGuard VpnService itself is declared by the tunnel library
              (com.wireguard.android.backend.GoBackend$VpnService). -->

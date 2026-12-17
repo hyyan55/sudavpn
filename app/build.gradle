@@ -10,8 +10,8 @@ android {
         applicationId 'com.hayyan.sudavpn'
         minSdk 24
         targetSdk 35
-        versionCode 15
-        versionName '0.4.2'
+        versionCode 16
+        versionName '0.5.0'
     }
 
     buildTypes {
@@ -34,6 +34,84 @@ android {
     }
 }
 
+// hev-socks5-tunnel (MIT) publishes its Android AAR only as a GitHub
+// release asset, not on Maven Central, and the repo snapshot route is
+// text-only, so the AAR is fetched at build time from the official
+// release and verified against its pinned SHA-256 before use.
+def hevAarFile = layout.buildDirectory.file(
+        'generated/hev/hev-socks5-tunnel.aar')
+def hevFiles = files(hevAarFile)
+hevFiles.builtBy('downloadHevSocks5Tunnel')
+tasks.register('downloadHevSocks5Tunnel') {
+    outputs.file(hevAarFile)
+    doLast {
+        def target = hevAarFile.get().asFile
+        target.parentFile.mkdirs()
+        def url = new URL('https://github.com/heiher/hev-socks5-tunnel'
+                + '/releases/download/2.20.0/hev-socks5-tunnel.aar')
+        url.openStream().withCloseable { input ->
+            target.withOutputStream { output -> output << input }
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        target.withInputStream { input ->
+            byte[] buffer = new byte[8192]
+            int read
+            while ((read = input.read(buffer)) != -1) {
+                digest.update(buffer, 0, read)
+            }
+        }
+        def sha256 = digest.digest()
+                .collect { String.format('%02x', it) }.join('')
+        def expected = 'ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9'
+        if (sha256 != expected) {
+            throw new GradleException(
+                    "hev-socks5-tunnel AAR SHA-256 mismatch: "
+                            + "${sha256} != ${expected}")
+        }
+    }
+}
+
+// Tor GeoIP data for ExitNodes {cc}: tor-android 0.4.9.8 does not
+// bundle geoip/geoip6, so fetch Tor's own files from the matching
+// tor-0.4.9.8 tag into generated assets, SHA-256 pinned.
+def torGeoipDir = layout.buildDirectory.dir('generated/torGeoip/assets')
+tasks.register('downloadTorGeoip') {
+    outputs.dir(torGeoipDir)
+    doLast {
+        def expected = [
+                'geoip' : 'a28fc05771dfb2832d2aa805225a2ad52ce3946b3d8c08b211fc6509b97caa7a',
+                'geoip6': '2f74a5485c6921afa54ec507ff9eaf9894de7674a2ae56c3078c576ff4819667',
+        ]
+        def dir = torGeoipDir.get().asFile
+        dir.mkdirs()
+        expected.each { name, sha ->
+            def target = new File(dir, name)
+            def url = new URL('https://gitlab.torproject.org/tpo/core/tor'
+                    + '/-/raw/tor-0.4.9.8/src/config/' + name)
+            url.openStream().withCloseable { input ->
+                target.withOutputStream { output -> output << input }
+            }
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            target.withInputStream { input ->
+                byte[] buffer = new byte[8192]
+                int read
+                while ((read = input.read(buffer)) != -1) {
+                    digest.update(buffer, 0, read)
+                }
+            }
+            def actual = digest.digest()
+                    .collect { String.format('%02x', it) }.join('')
+            if (actual != sha) {
+                throw new GradleException(
+                        "Tor ${name} SHA-256 mismatch: ${actual} != ${sha}")
+            }
+        }
+    }
+}
+android.sourceSets.main.assets.srcDirs += torGeoipDir.get().asFile
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }
+        .configureEach { dependsOn 'downloadTorGeoip' }
+
 dependencies {
     implementation 'com.wireguard.android:tunnel:1.0.20260102'
     // OpenVPN engine for VPN Gate servers. This artifact claims Apache-2.0
@@ -42,5 +120,16 @@ dependencies {
     implementation 'io.github.tim06:openvpn:1.1.3'
     implementation 'io.github.tim06:basevpnprotocols:1.1.1'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4'
+    // Embedded free Tor (v0.5.0): tor-android by the Guardian Project
+    // (BSD-3-Clause; bundles Tor, OpenSSL, libevent, zlib, zstd).
+    // Tor access is free and is never sold; see NOTICE.
+    // 0.4.9.8 is the newest tor-android whose classes this toolchain
+    // can dex (class file 65 / Java 21; 0.4.9.9.1+ ships class file
+    // 68 / Java 24, which build-tools 35 D8 rejects with
+    // "Unsupported class file major version 68" — verified locally).
+    // CI must therefore build with JDK 21.
+    implementation 'info.guardianproject:tor-android:0.4.9.8'
+    // TUN -> local SOCKS5 engine for the Tor path (MIT; see NOTICE).
+    implementation hevFiles
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 }

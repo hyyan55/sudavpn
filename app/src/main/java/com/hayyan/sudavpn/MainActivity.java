@@ -39,7 +39,9 @@ public class MainActivity extends Activity {
 
     private VpnSessionManager session;
     private OpenVpnSessionManager ovpn;
+    private TorSessionManager tor;
     private boolean pendingOvpnConnect;
+    private boolean pendingTorConnect;
     private boolean preparingServers;
     private String preparingLabel = "جارٍ تجهيز قائمة السيرفرات…";
     private TextView statusText;
@@ -55,10 +57,14 @@ public class MainActivity extends Activity {
     private ProgressBar quotaBar;
     private TextView sourceText;
     private TextView freeServerText;
+    private TextView torText;
     private LinearLayout freeCard;
+    private LinearLayout torCard;
     private LinearLayout ownCard;
     private LinearLayout freeFlagSlot;
+    private LinearLayout torFlagSlot;
     private TextView freeCheck;
+    private TextView torCheck;
     private TextView ownCheck;
     private Button adButton;
 
@@ -67,6 +73,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         session = VpnSessionManager.get(this);
         ovpn = OpenVpnSessionManager.get(this);
+        tor = TorSessionManager.get(this);
         QuotaManager.ensureToday(this);
         buildUi();
     }
@@ -92,6 +99,23 @@ public class MainActivity extends Activity {
                 refresh();
             }
         });
+        tor.setListener(new TorSessionManager.Listener() {
+            @Override public void onStateChanged() { refresh(); }
+            @Override public void onFailure(String reason, String technical) {
+                SpannableString message = new SpannableString(
+                        reason + "\n\n" + technical
+                                + "\nالسجل الكامل في الإعدادات ← تشخيص آخر اتصال.");
+                message.setSpan(new RelativeSizeSpan(0.78f),
+                        reason.length(), message.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("تعذّر اتصال Tor")
+                        .setMessage(message)
+                        .setPositiveButton("حسناً", null)
+                        .show();
+                refresh();
+            }
+        });
         refresh();
     }
 
@@ -99,6 +123,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         session.setListener(null);
         ovpn.setListener(null);
+        tor.setListener(null);
         super.onPause();
     }
 
@@ -125,16 +150,17 @@ public class MainActivity extends Activity {
         // whole home fits one phone screen without scrolling.
         Ui.space(root, this, 6);
         powerButton = new FrameLayout(this);
-        // 112dp: with the status-bar inset respected and three cards
-        // below, 128dp pushed the ad button under the bottom nav on
-        // the user's phone (screenshot 2026-12-17).
-        int size = Ui.dp(this, 112);
+        // 92dp since v0.5.0 added the Tor card: four cards below
+        // must still leave the ad button fully above the bottom nav
+        // (112dp with three cards already filled the phone screen,
+        // screenshot 2026-12-17).
+        int size = Ui.dp(this, 92);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(size, size);
         bp.gravity = Gravity.CENTER_HORIZONTAL;
         powerButton.setLayoutParams(bp);
         powerIcon = new ImageView(this);
         powerIcon.setImageResource(R.drawable.ic_power);
-        int iconSize = Ui.dp(this, 48);
+        int iconSize = Ui.dp(this, 40);
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(iconSize, iconSize);
         ip.gravity = Gravity.CENTER;
         powerIcon.setLayoutParams(ip);
@@ -187,6 +213,43 @@ public class MainActivity extends Activity {
         });
         Ui.space(root, this, 4);
         root.addView(freeCard);
+
+        // Embedded free Tor source (v0.5.0). Tapping makes it the
+        // current source; change opens exit-country choice.
+        torCard = Ui.card(this);
+        LinearLayout torRow = Ui.row(this);
+        torFlagSlot = Ui.column(this);
+        torFlagSlot.setGravity(Gravity.CENTER);
+        torFlagSlot.setLayoutParams(new LinearLayout.LayoutParams(
+                Ui.dp(this, 56), ViewGroup.LayoutParams.WRAP_CONTENT));
+        torRow.addView(torFlagSlot);
+        Ui.spaceH(torRow, this, 12);
+        LinearLayout torTexts = Ui.column(this);
+        LinearLayout torTitleRow = Ui.row(this);
+        TextView torTitle = Ui.text(this, "Tor المجاني", 15.5f, Ui.INK, true);
+        torTitle.setSingleLine(true);
+        torTitleRow.addView(torTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Ui.spaceH(torTitleRow, this, 6);
+        torCheck = Ui.badge(this, "الحالي", Ui.GREEN_TINT, Ui.GREEN);
+        torTitleRow.addView(torCheck);
+        torTexts.addView(torTitleRow);
+        torText = Ui.text(this, "", 12.5f, Ui.MUTED, false);
+        torText.setMaxLines(2);
+        torText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        torTexts.addView(torText);
+        torRow.addView(torTexts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        torRow.addView(changeButton(v ->
+                startActivity(new Intent(this, TorActivity.class))));
+        torCard.addView(torRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        torCard.setOnClickListener(v -> {
+            ConnectionSource.set(this, ConnectionSource.TOR);
+            refresh();
+        });
+        root.addView(torCard);
 
         // Own WireGuard config source.
         ownCard = Ui.card(this);
@@ -278,41 +341,56 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
-        boolean connected = session.isConnected() || ovpn.isConnected();
+        boolean connected = session.isConnected() || ovpn.isConnected()
+                || tor.isConnected();
         boolean connecting = session.isConnecting() || ovpn.isConnecting()
-                || preparingServers;
+                || tor.isConnecting() || preparingServers;
 
         boolean vpnGateSource = ConnectionSource.isVpnGate(this);
+        boolean torSource = ConnectionSource.isTor(this);
+        boolean ownSource = ConnectionSource.isOwn(this);
         String selected = VpnGateClient.selectedLabel(this);
-        boolean dropped = ovpn.isDropped() && !connected;
+        String torCode = TorSessionManager.selectedCode(this);
+        boolean dropped = (ovpn.isDropped() || tor.isDropped()) && !connected;
         statusText.setText(connecting ? "جارٍ الاتصال" : connected ? "متصل" : "غير متصل");
         statusText.setTextColor(connected ? Ui.GREEN
                 : dropped ? Ui.RED : Ui.INK);
         statusSubText.setText(preparingServers ? preparingLabel
+                : tor.isConnecting() ? tor.connectingLabel()
                 : ovpn.isConnecting() ? ovpn.connectingLabel()
                 : connecting ? "يتم إنشاء النفق المشفر…"
+                : tor.isConnected()
+                        ? "متصل عبر Tor المجاني — مخرج "
+                                + TorConfig.arabicName(tor.chosenCode())
                 : connected ? "اتصالك يمر عبر النفق المشفر"
-                : vpnGateSource
+                : torSource
+                        ? "جاهز للاتصال عبر Tor — مخرج "
+                                + TorConfig.arabicName(torCode)
+                        : vpnGateSource
                         ? (selected != null
                                 ? "جاهز للاتصال — " + selected
                                 : "اختر سيرفراً مجانياً أولاً")
                         : (ConfigStore.hasConfig(this)
                                 ? "جاهز للاتصال بإعدادك الخاص"
                                 : "استورد إعدادك الخاص أولاً"));
-        ExitCountryChecker.Result exit = ovpn.exitResult();
+        ExitCountryChecker.Result exit = tor.exitResult() != null
+                ? tor.exitResult() : ovpn.exitResult();
+        boolean exitMismatch = tor.exitResult() == null
+                && ovpn.exitMismatch();
         if (exit != null) {
-            if (!exit.countryCode.equals(shownExitCode)) {
-                shownExitCode = exit.countryCode;
+            String exitKey = exit.countryCode + (exitMismatch ? "!" : "");
+            if (!exitKey.equals(shownExitCode)) {
+                shownExitCode = exitKey;
                 exitRow.removeAllViews();
                 exitRow.addView(FlagLoader.flagView(
                         this, exit.countryCode, 36));
                 Ui.spaceH(exitRow, this, 8);
                 exitRow.addView(Ui.text(this,
                         ExitCountryChecker.displayLine(exit)
-                                + (ovpn.exitMismatch()
+                                + (exitMismatch
                                         ? " — دولة المخرج تختلف عن دولة السيرفر"
                                         : ""),
-                        13, ovpn.exitMismatch() ? Ui.RED : Ui.GREEN,
+                        13, exitMismatch ? Ui.RED : Ui.GREEN,
                         true));
             }
             exitRow.setVisibility(View.VISIBLE);
@@ -374,10 +452,16 @@ public class MainActivity extends Activity {
         freeServerText.setText(selected != null
                 ? "VPN Gate • " + selected
                 : "VPN Gate • بدون حد بيانات، اختر دولة واتصل");
+        torText.setText("Tor • مخرج " + TorConfig.arabicName(torCode)
+                + " (" + torCode + ") • مجاني، أبطأ، بلا مكالمات");
         freeCard.setBackground(Ui.sourceCardBg(this, vpnGateSource));
-        ownCard.setBackground(Ui.sourceCardBg(this, !vpnGateSource));
+        torCard.setBackground(Ui.sourceCardBg(this, torSource));
+        ownCard.setBackground(Ui.sourceCardBg(this, ownSource));
         freeCheck.setVisibility(vpnGateSource ? View.VISIBLE : View.GONE);
-        ownCheck.setVisibility(vpnGateSource ? View.GONE : View.VISIBLE);
+        torCheck.setVisibility(torSource ? View.VISIBLE : View.GONE);
+        ownCheck.setVisibility(ownSource ? View.VISIBLE : View.GONE);
+        torFlagSlot.removeAllViews();
+        torFlagSlot.addView(FlagLoader.flagView(this, torCode, 52));
         freeFlagSlot.removeAllViews();
         if (VpnGateClient.selectedCode(this) != null) {
             freeFlagSlot.addView(FlagLoader.flagView(
@@ -398,9 +482,10 @@ public class MainActivity extends Activity {
             refresh();
             return;
         }
-        if (session.isConnected() || ovpn.isActive()) {
+        if (session.isConnected() || ovpn.isActive() || tor.isActive()) {
             if (session.isConnected()) session.disconnect(false);
             if (ovpn.isActive()) ovpn.disconnect();
+            if (tor.isActive()) tor.disconnect();
             refresh();
             return;
         }
@@ -428,6 +513,27 @@ public class MainActivity extends Activity {
                 return;
             }
             connectVpnGate();
+            return;
+        }
+        if (ConnectionSource.isTor(this)) {
+            if (!TorSessionManager.disclosureAccepted(this)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("قبل الاتصال عبر Tor المجاني")
+                        .setMessage("Tor شبكة محطات متطوعة مدمجة في التطبيق، "
+                                + "ووصولها مجاني ولا يُباع أبداً.\n\n"
+                                + "• أبطأ من VPN العادي، وقد يأخذ الاتصال دقيقة.\n"
+                                + "• المكالمات الصوتية والمرئية لن تعمل: UDP يُسقط داخل النفق لمنع التسريب، وDNS يمر عبر Tor.\n"
+                                + "• بعض المواقع تحجب مخارج Tor أو تطلب تحققاً إضافياً.\n"
+                                + "• دولة الخروج مثبّتة على اختيارك؛ إن لم تتوفر سيفشل الاتصال صراحة ولن نبدّل الدولة دون علمك، وبعد الاتصال يتحقق التطبيق من دولة IP الفعلية ويقطع عند أي اختلاف.")
+                        .setPositiveButton("فهمت وأوافق", (d, w) -> {
+                            TorSessionManager.setDisclosureAccepted(this, true);
+                            connectTor();
+                        })
+                        .setNegativeButton("إلغاء", null)
+                        .show();
+                return;
+            }
+            connectTor();
             return;
         }
         if (!ConfigStore.hasConfig(this)) {
@@ -506,6 +612,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void connectTor() {
+        maybeAskBatteryExemption();
+        pendingTorConnect = true;
+        Intent prepare = VpnService.prepare(this);
+        if (prepare != null) {
+            startActivityForResult(prepare, REQ_VPN_PERMISSION);
+        } else {
+            startTorNow();
+        }
+    }
+
+    private void startTorNow() {
+        pendingTorConnect = false;
+        if (session.isConnected()) session.disconnect(false);
+        if (ovpn.isActive()) ovpn.disconnect();
+        tor.connect();
+        refresh();
+    }
+
     /**
      * Fresh server list at connect time (v0.3.5): volunteer servers
      * churn fast — the user's three US servers had left the list
@@ -522,6 +647,7 @@ public class MainActivity extends Activity {
     private void startOvpnNow() {
         pendingOvpnConnect = false;
         if (session.isConnected()) session.disconnect(false);
+        if (tor.isActive()) tor.disconnect();
         preparingServers = true;
         refresh();
         VpnGateClient.fetchFresh(this, new VpnGateClient.Callback() {
@@ -872,6 +998,7 @@ public class MainActivity extends Activity {
             Config parsed = ConfigStore.parseAndValidate(ConfigStore.savedText(this));
             Config config = ConfigStore.withSelfExcluded(parsed, getPackageName());
             if (ovpn.isActive()) ovpn.disconnect();
+            if (tor.isActive()) tor.disconnect();
             session.connect(config);
         } catch (Exception e) {
             Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
@@ -895,13 +1022,16 @@ public class MainActivity extends Activity {
             requestVpnPermissionThenConnect();
         } else if (requestCode == REQ_VPN_PERMISSION) {
             if (resultCode == RESULT_OK) {
-                if (pendingOvpnConnect) {
+                if (pendingTorConnect) {
+                    startTorNow();
+                } else if (pendingOvpnConnect) {
                     startOvpnNow();
                 } else {
                     connectNow();
                 }
             } else {
                 pendingOvpnConnect = false;
+                pendingTorConnect = false;
                 Toast.makeText(this, "بدون موافقة النظام على VPN لا يمكن الاتصال",
                         Toast.LENGTH_LONG).show();
             }

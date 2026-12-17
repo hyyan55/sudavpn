@@ -36,3 +36,22 @@ to VPN Gate servers is free and is never sold by SudaVPN.
 Country flag images: Flagpedia / FlagCDN (https://flagcdn.com),
 stated by Flagpedia to be public domain and completely free for
 commercial and non-commercial use, including mobile apps.
+
+Tor (embedded free Tor path, v0.5.0): tor-android 0.4.9.8 by the
+Guardian Project (info.guardianproject:tor-android, from Maven
+Central), BSD 3-Clause License. It bundles the Tor daemon
+(BSD 3-Clause, The Tor Project), OpenSSL (Apache License 2.0),
+libevent (BSD 3-Clause), zlib (zlib License) and zstd
+(BSD 3-Clause). Tor GeoIP data files (geoip/geoip6) are fetched at
+build time from the tor-0.4.9.8 tag of the Tor source, converted
+from the IPFire Location database as stated in the files
+themselves. Access to the Tor network is free and is never sold
+by SudaVPN.
+  tor-android source: https://github.com/guardianproject/tor-android
+  Tor source:         https://gitlab.torproject.org/tpo/core/tor
+
+hev-socks5-tunnel 2.20.0 (TUN to local SOCKS5 engine for the Tor
+path), MIT License, Copyright (c) 2022 hev. Its Android AAR is
+fetched at build time from the official GitHub release and
+verified against a pinned SHA-256.
+  Source: https://github.com/heiher/hev-socks5-tunnel
