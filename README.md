@@ -13,13 +13,16 @@
   (رومانيا افتراضياً، ومعها ألمانيا/هولندا/فرنسا/سويسرا/
   السويد/النمسا/التشيك/بولندا/بريطانيا/أمريكا/كندا) بنفس
   التصميم الفاتح والأعلام والألوان. وصول Tor مجاني ولا يُباع.
-- المحرك: info.guardianproject:tor-android 0.4.9.8 (أحدث
-  إصدار تستطيع أدوات D8 الحالية تحويله: class 65/Java 21،
-  وإصدارات 0.4.9.9.1+ بـclass 68/Java 24 يرفضها D8 —
-  مُتحقق محلياً، لذا CI يحتاج JDK 21) + VpnService خاصة
+- المحرك: info.guardianproject:tor-android 0.4.8.21.1
+  (أحدث إصدار متوافق مع سلسلة البناء الحالية: بُني بـ
+  AGP 8.13.1 وcompileSdk 36 وJava 21/class 65 وminSdk 24؛
+  إصدار 0.4.9.8 يطلب compileSdk 37 في AAR metadata ففشل
+  CI run 32 في checkDebugAarMetadata، وAGP 8.13 يدعم حتى
+  API 36.1، والأحدث منه بـJava 24. التطبيق compileSdk 36
+  وAGP 8.13.2 وtargetSdk 35، وCI يحتاج JDK 21) + VpnService خاصة
   عبر hev-socks5-tunnel 2.20.0 (MIT، AAR من إصدار GitHub
   الرسمي وقت البناء مع تحقق SHA-256 مثبّت) إلى SOCKS5
-  المحلي لـTor. بيانات GeoIP من وسم tor-0.4.9.8 الرسمي
+  المحلي لـTor. بيانات GeoIP من وسم tor-0.4.9.8 الرسمي (أحدث من نواة Tor المضمّنة)
   وقت البناء مع SHA-256 مثبّت، لأن tor-android لا يضمّنها.
 - دولة الخروج مثبّتة ExitNodes {ro} + StrictNodes 1:
   إما دائرة تخرج من الدولة المختارة أو فشل صريح، دون

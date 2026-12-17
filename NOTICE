@@ -37,7 +37,7 @@ Country flag images: Flagpedia / FlagCDN (https://flagcdn.com),
 stated by Flagpedia to be public domain and completely free for
 commercial and non-commercial use, including mobile apps.
 
-Tor (embedded free Tor path, v0.5.0): tor-android 0.4.9.8 by the
+Tor (embedded free Tor path, v0.5.0): tor-android 0.4.8.21.1 by the
 Guardian Project (info.guardianproject:tor-android, from Maven
 Central), BSD 3-Clause License. It bundles the Tor daemon
 (BSD 3-Clause, The Tor Project), OpenSSL (Apache License 2.0),

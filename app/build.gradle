@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace 'com.hayyan.sudavpn'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.hayyan.sudavpn'
@@ -71,9 +71,10 @@ tasks.register('downloadHevSocks5Tunnel') {
     }
 }
 
-// Tor GeoIP data for ExitNodes {cc}: tor-android 0.4.9.8 does not
-// bundle geoip/geoip6, so fetch Tor's own files from the matching
-// tor-0.4.9.8 tag into generated assets, SHA-256 pinned.
+// Tor GeoIP data for ExitNodes {cc}: tor-android does not bundle
+// geoip/geoip6, so fetch Tor's own files from the tor-0.4.9.8 tag
+// (newer country data than the embedded 0.4.8.21 core) into
+// generated assets, SHA-256 pinned.
 def torGeoipDir = layout.buildDirectory.dir('generated/torGeoip/assets')
 tasks.register('downloadTorGeoip') {
     outputs.dir(torGeoipDir)
@@ -123,12 +124,14 @@ dependencies {
     // Embedded free Tor (v0.5.0): tor-android by the Guardian Project
     // (BSD-3-Clause; bundles Tor, OpenSSL, libevent, zlib, zstd).
     // Tor access is free and is never sold; see NOTICE.
-    // 0.4.9.8 is the newest tor-android whose classes this toolchain
-    // can dex (class file 65 / Java 21; 0.4.9.9.1+ ships class file
-    // 68 / Java 24, which build-tools 35 D8 rejects with
-    // "Unsupported class file major version 68" — verified locally).
-    // CI must therefore build with JDK 21.
-    implementation 'info.guardianproject:tor-android:0.4.9.8'
+    // 0.4.8.21.1 is the newest tor-android built with AGP 8.13.1 /
+    // compileSdk 36 / Java 21 (class file 65) / minSdk 24, so it is
+    // consumable by AGP 8.13.2 + compileSdk 36 here. 0.4.9.8's AAR
+    // metadata requires compileSdk 37 (CI run 32 failed in
+    // checkDebugAarMetadata) and AGP 8.13 supports at most API 36.1;
+    // newer 0.4.9.x also ships Java 24 class files. CI builds with
+    // JDK 21. Tor access remains free and is never sold.
+    implementation 'info.guardianproject:tor-android:0.4.8.21.1'
     // TUN -> local SOCKS5 engine for the Tor path (MIT; see NOTICE).
     implementation hevFiles
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
