@@ -41,6 +41,7 @@ public class MainActivity extends Activity {
     private OpenVpnSessionManager ovpn;
     private boolean pendingOvpnConnect;
     private boolean preparingServers;
+    private String preparingLabel = "جارٍ تجهيز قائمة السيرفرات…";
     private TextView statusText;
     private TextView statusSubText;
     private LinearLayout exitRow;
@@ -287,7 +288,7 @@ public class MainActivity extends Activity {
         statusText.setText(connecting ? "جارٍ الاتصال" : connected ? "متصل" : "غير متصل");
         statusText.setTextColor(connected ? Ui.GREEN
                 : dropped ? Ui.RED : Ui.INK);
-        statusSubText.setText(preparingServers ? "جارٍ تجهيز قائمة السيرفرات…"
+        statusSubText.setText(preparingServers ? preparingLabel
                 : ovpn.isConnecting() ? ovpn.connectingLabel()
                 : connecting ? "يتم إنشاء النفق المشفر…"
                 : connected ? "اتصالك يمر عبر النفق المشفر"
@@ -417,7 +418,7 @@ public class MainActivity extends Activity {
                                 + "تشمل عنوان IP الحقيقي والوجهات، وكل سيرفر متطوع يحتفظ بسجلات حزم لأسبوعين.\n"
                                 + "• لا نعدك بالخصوصية على هذه السيرفرات، فهي لتغيير IP وتجاوز الحجب فقط.\n"
                                 + "• السرعة والاستمرار غير مضمونين، وقد يجرّب التطبيق سيرفرات بديلة من نفس الدولة فقط عند فشل المختار، ولن يبدّل الدولة دون علمك.\n"
-                                + "• دولة السيرفر حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين؛ بعد الاتصال يفحص التطبيق دولة المخرج بطلب خفيف لخدمة فحص IP (Cloudflare أو ipwho.is أو ip-api.com؛ ترى عنوان مخرج النفق فقط، دون أي بيانات عنك) ويعرضها في الرئيسية.")
+                                + "• دولة السيرفر حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين؛ قبل الاتصال يفحص التطبيق دولة مخرج كل سيرفر مرشح عبر ipwho.is (تُرسل عناوين السيرفرات فقط، دون أي بيانات عنك) ولا يتصل تلقائياً إلا بسيرفر مخرجه يطابق الدولة المختارة، وبعد الاتصال يعيد فحص المخرج الفعلي ويعرضه في الرئيسية.")
                         .setPositiveButton("فهمت وأوافق", (d, w) -> {
                             VpnGateClient.setDisclosureAccepted(this, true);
                             connectVpnGate();
@@ -527,16 +528,13 @@ public class MainActivity extends Activity {
             @Override
             public void onServers(List<VpnGateClient.Server> servers) {
                 if (!preparingServers) return;
-                preparingServers = false;
-                ovpn.connect(buildCandidates(servers), countryLabel(),
-                        listNote(servers));
-                refresh();
+                verifyExitThenConnect(buildPending(servers),
+                        listNote(servers), null);
             }
 
             @Override
             public void onError(String message) {
                 if (!preparingServers) return;
-                preparingServers = false;
                 VpnGateClient.SavedList saved =
                         VpnGateClient.savedList(MainActivity.this);
                 if (saved != null) {
@@ -551,12 +549,12 @@ public class MainActivity extends Activity {
                             + " من دولة الاختيار ("
                             + VpnGateClient.selectedCode(MainActivity.this)
                             + ")";
-                    ovpn.connect(buildCandidates(saved.servers),
-                            countryLabel(), note,
+                    verifyExitThenConnect(buildPending(saved.servers),
+                            note,
                             "استُعملت قائمة محفوظة " + age
                                     + " لأن تحديث القائمة تعذّر.");
                 } else {
-                    ovpn.connect(buildCandidates(null), countryLabel(),
+                    verifyExitThenConnect(buildPending(null),
                             "تعذّر تحديث قائمة السيرفرات بعد "
                                     + VpnGateClient.MAX_FETCH_ATTEMPTS
                                     + " محاولات (" + message
@@ -565,7 +563,6 @@ public class MainActivity extends Activity {
                             "لا توجد قائمة محفوظة بعد؛ جُرّب السيرفر "
                                     + "المحفوظ وحده.");
                 }
-                refresh();
             }
         });
     }
@@ -589,26 +586,38 @@ public class MainActivity extends Activity {
                 + sameCountryCount(servers) + " من دولة الاختيار (" + code + ")";
     }
 
+    /** One same-country candidate awaiting exit verification. */
+    private static final class Pending {
+        final VpnGateClient.Server server;
+        final String label;
+        final String config;
+        final String ip;
+
+        Pending(VpnGateClient.Server server, String label,
+                String config, String ip) {
+            this.server = server;
+            this.label = label;
+            this.config = config;
+            this.ip = ip;
+        }
+    }
+
     /**
-     * Candidates from the FRESH list, SAME country only — never a
-     * silent country switch (user report 2026-12-17: chose the
-     * United States, got Japan). Order (v0.4.0): UDP first, then
-     * 443/tcp, then other TCP; the selected host goes first within
-     * its transport rank, with its fresh config, not the saved
-     * copy — up to 8 attempts total. When the fresh list has
-     * no server from the chosen country (or the fetch failed), only
-     * the saved selected server is tried; failure then names the
-     * chosen country.
+     * Same-country candidates from the FRESH list, ALL of them in
+     * attempt order (v0.4.0: UDP first, then 443/tcp, then other
+     * TCP; selected host first within its rank) — v0.4.2 verifies
+     * the exit country of every one before choosing, so the cap
+     * of MAX_ATTEMPTS applies after verification, not before.
+     * Never another country. When the list has no server from
+     * the chosen country (or the fetch failed), only the saved
+     * selected server is a candidate.
      */
-    private List<OpenVpnSessionManager.Candidate> buildCandidates(
+    private List<Pending> buildPending(
             List<VpnGateClient.Server> servers) {
-        List<OpenVpnSessionManager.Candidate> candidates = new ArrayList<>();
+        List<Pending> pending = new ArrayList<>();
         String selectedHost = VpnGateClient.selectedHost(this);
         String selectedCode = VpnGateClient.selectedCode(this);
         if (servers != null && selectedCode != null) {
-            // v0.4.0: UDP first (443/tcp tunnels kept dying after
-            // ~20-38s on the user's network), selected host first
-            // within its transport rank, same country only.
             List<ServerSelection.Entry> pool = new ArrayList<>();
             for (int i = 0; i < servers.size(); i++) {
                 VpnGateClient.Server srv = servers.get(i);
@@ -621,19 +630,177 @@ public class MainActivity extends Activity {
                         portProto[1] == 1 ? "udp" : "tcp", i));
             }
             for (ServerSelection.Entry e : ServerSelection.ordered(
-                    selectedCode, selectedHost, pool, MAX_ATTEMPTS)) {
+                    selectedCode, selectedHost, pool, pool.size())) {
                 VpnGateClient.Server srv = servers.get(e.index);
                 String config = VpnGateClient.configText(srv);
                 if (config == null) continue;
-                candidates.add(new OpenVpnSessionManager.Candidate(
-                        VpnGateClient.label(srv), config, srv, selectedCode));
+                pending.add(new Pending(srv, VpnGateClient.label(srv),
+                        config, srv.ip));
             }
-            if (!candidates.isEmpty()) return candidates;
+            if (!pending.isEmpty()) return pending;
         }
-        candidates.add(new OpenVpnSessionManager.Candidate(
-                VpnGateClient.selectedLabel(this),
-                VpnGateClient.selectedConfigText(this), null, selectedCode));
-        return candidates;
+        String savedConfig = VpnGateClient.selectedConfigText(this);
+        String ip = VpnGateClient.selectedIp(this);
+        if (ip == null || ip.isEmpty()) ip = remoteHost(savedConfig);
+        pending.add(new Pending(null, VpnGateClient.selectedLabel(this),
+                savedConfig, ip));
+        return pending;
+    }
+
+    /**
+     * Exit verification before connecting (v0.4.2, user order:
+     * «عايز رومانيا ما عايز اليابان» — opengw is classified
+     * Romania but exits in Japan and must not be presented as
+     * Romania). Every same-country candidate's server IP is
+     * geolocated (ipwho.is, cached 24h); automatic connection
+     * uses ONLY true-exit matches. With no match the app says so
+     * plainly, never switches country, and connects to a
+     * mismatched/unverified server only after an explicit
+     * warning and the user's own tap.
+     */
+    private void verifyExitThenConnect(List<Pending> pending,
+                                       String listNote,
+                                       String failureNote) {
+        String targetCode = VpnGateClient.selectedCode(this);
+        preparingLabel = "جارٍ التحقق من دولة المخرج الفعلية…";
+        refresh();
+        List<String> ips = new ArrayList<>();
+        for (Pending cand : pending) ips.add(cand.ip);
+        ServerExitGeo.lookupAsync(this, ips, results -> {
+            if (!preparingServers) return; // user cancelled
+            List<ServerExitGeo.Result> ordered = new ArrayList<>();
+            int match = 0;
+            int mismatch = 0;
+            int unknown = 0;
+            java.util.LinkedHashSet<String> exitNames =
+                    new java.util.LinkedHashSet<>();
+            for (Pending cand : pending) {
+                ServerExitGeo.Result r = cand.ip != null
+                        ? results.get(cand.ip) : null;
+                ordered.add(r);
+                switch (ServerExitGeo.classify(targetCode, r)) {
+                    case MATCH: match++; break;
+                    case MISMATCH:
+                        mismatch++;
+                        exitNames.add(ExitCountryChecker.arabicName(
+                                r.countryCode, r.countryName));
+                        break;
+                    default: unknown++; break;
+                }
+            }
+            String geoNote = "فحص دولة المخرج قبل الاتصال (ipwho.is): "
+                    + pending.size() + " مرشحاً من دولة الاختيار ("
+                    + targetCode + ")، مطابق " + match
+                    + "، مختلف المخرج " + mismatch
+                    + "، غير مؤكد " + unknown;
+            List<Integer> auto = ServerExitGeo.autoConnectIndexes(
+                    targetCode, ordered, MAX_ATTEMPTS);
+            if (!auto.isEmpty()) {
+                preparingServers = false;
+                List<OpenVpnSessionManager.Candidate> candidates =
+                        new ArrayList<>();
+                for (int i : auto) {
+                    Pending cand = pending.get(i);
+                    candidates.add(new OpenVpnSessionManager.Candidate(
+                            cand.label, cand.config, cand.server,
+                            targetCode));
+                }
+                ovpn.connect(candidates, countryLabel(),
+                        listNote + "\n" + geoNote, failureNote);
+                refresh();
+                return;
+            }
+            // No true-exit server: say it plainly, ask explicitly.
+            String country = countryLabel();
+            StringBuilder message = new StringBuilder();
+            message.append("لا يوجد الآن سيرفر مخرجه الحقيقي ")
+                    .append(country)
+                    .append(" في قائمة VPN Gate المجانية.\n\n");
+            if (mismatch > 0) {
+                message.append("السيرفرات المصنّفة ").append(country)
+                        .append(" مخرجها الفعلي: ")
+                        .append(String.join("، ", exitNames))
+                        .append(". لن نقدّمها لك على أنها ")
+                        .append(country).append(".\n");
+            }
+            if (unknown > 0) {
+                message.append("وتعذّر التحقق من مخرج ")
+                        .append(unknown).append(" سيرفراً الآن.\n");
+            }
+            message.append("\nلن نبدّل الدولة تلقائياً. يمكنك اختيار دولة "
+                    + "أخرى من القائمة، أو الاتصال رغم ذلك باختيارك.");
+            new AlertDialog.Builder(this)
+                    .setTitle("لا يوجد مخرج " + country + " حقيقي الآن")
+                    .setMessage(message.toString())
+                    .setPositiveButton(mismatch > 0
+                                    ? "الاتصال رغم اختلاف المخرج"
+                                    : "الاتصال رغم تعذّر التحقق",
+                            (d, w) -> {
+                                preparingServers = false;
+                                // Unknown first (may still match),
+                                // then known mismatches, labelled.
+                                List<OpenVpnSessionManager.Candidate>
+                                        candidates = new ArrayList<>();
+                                for (int pass = 0; pass < 2
+                                        && candidates.size()
+                                                < MAX_ATTEMPTS; pass++) {
+                                    for (int i = 0; i < pending.size()
+                                            && candidates.size()
+                                                    < MAX_ATTEMPTS; i++) {
+                                        ServerExitGeo.Status st =
+                                                ServerExitGeo.classify(
+                                                        targetCode,
+                                                        ordered.get(i));
+                                        boolean want = pass == 0
+                                                ? st == ServerExitGeo.Status.UNKNOWN
+                                                : st == ServerExitGeo.Status.MISMATCH;
+                                        if (!want) continue;
+                                        Pending cand = pending.get(i);
+                                        String label = cand.label
+                                                + (st == ServerExitGeo.Status.MISMATCH
+                                                        ? " — المخرج الفعلي: "
+                                                                + ExitCountryChecker.arabicName(
+                                                                        ordered.get(i).countryCode,
+                                                                        ordered.get(i).countryName)
+                                                        : " — المخرج غير مؤكد");
+                                        candidates.add(
+                                                new OpenVpnSessionManager.Candidate(
+                                                        label, cand.config,
+                                                        cand.server,
+                                                        targetCode));
+                                    }
+                                }
+                                ovpn.connect(candidates, countryLabel(),
+                                        listNote + "\n" + geoNote
+                                                + "\nاتصال باختيار المستخدم"
+                                                + " رغم التحذير",
+                                        failureNote);
+                                refresh();
+                            })
+                    .setNegativeButton("إلغاء", (d, w) -> {
+                        preparingServers = false;
+                        refresh();
+                    })
+                    .setOnCancelListener(d -> {
+                        preparingServers = false;
+                        refresh();
+                    })
+                    .show();
+            refresh();
+        });
+    }
+
+    /** Remote host literal from a config's first remote line. */
+    private static String remoteHost(String config) {
+        if (config == null) return null;
+        for (String raw : config.split("\\R")) {
+            String line = raw.trim();
+            if (line.startsWith("remote ")) {
+                String[] parts = line.split("\\s+");
+                if (parts.length >= 2) return parts[1];
+            }
+        }
+        return null;
     }
 
     /** {port, isUdp?1:0} from the first remote/proto lines of a config. */

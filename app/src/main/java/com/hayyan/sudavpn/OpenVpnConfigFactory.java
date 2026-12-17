@@ -198,7 +198,15 @@ final class OpenVpnConfigFactory {
         // (OpenVpnSessionManager) so server/NAT idle timers do not
         // reap the session either.
         out.append("pull-filter ignore \"ping-restart\"\n");
-        out.append("pull-filter ignore \"ping \"\n");
+        // v0.4.2: do NOT ignore pushed "ping". Until v0.4.1 both
+        // ping and ping-restart were ignored, which removed the
+        // core's own keepalive entirely and left only the app's
+        // 15s DNS traffic to hold the session — if that traffic
+        // is delayed (doze/screen-off) the volunteer's idle timer
+        // can reap the session, looking like a sudden drop.
+        // Keeping pushed ping lets the core send keepalives at
+        // the server's own interval; ignoring ping-restart still
+        // prevents the core self-killing on a silent server.
         out.append("pull-filter ignore \"inactive\"\n");
         out.append("pull-filter ignore \"keepalive\"\n");
         // MTU safety on mobile paths (v0.3.8, tunnel dropped after

@@ -808,6 +808,14 @@ final class OpenVpnSessionManager {
         if (reconnecting || state != ConnectionState.CONNECTED) return;
         stopKeepaliveTraffic();
         cancelStatsCheck();
+        // v0.4.2: a pending exit check must not fire after the
+        // drop and travel over the real network (its result was
+        // discarded, but the request itself leaked timing/IP).
+        if (exitCheckRunnable != null) {
+            main.removeCallbacks(exitCheckRunnable);
+            exitCheckRunnable = null;
+        }
+        exitCheckInFlightKey = null;
         long upMs = connectedSinceMs > 0
                 ? System.currentTimeMillis() - connectedSinceMs : 0;
         long upSecs = upMs / 1000;

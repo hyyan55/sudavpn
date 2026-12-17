@@ -335,6 +335,7 @@ final class VpnGateClient {
     static void saveSelected(Context c, Server s) {
         prefs(c).edit()
                 .putString("sel_host", s.host)
+                .putString("sel_ip", s.ip)
                 .putString("sel_country", s.country)
                 .putString("sel_code", s.countryCode)
                 .putInt("sel_ping", s.pingMs)
@@ -353,6 +354,12 @@ final class VpnGateClient {
 
     static String selectedHost(Context c) {
         return prefs(c).getString("sel_host", null);
+    }
+
+    /** Server IP of the selection (v0.4.2 exit check), or null
+     *  for selections saved before the IP was stored. */
+    static String selectedIp(Context c) {
+        return prefs(c).getString("sel_ip", null);
     }
 
     /** Decoded .ovpn text of the selected server, or null. */

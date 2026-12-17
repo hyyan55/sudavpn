@@ -16,8 +16,12 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Free servers from VPN Gate's public list (volunteer relays).
@@ -31,6 +35,10 @@ public class ServersActivity extends Activity {
     private EditText searchInput;
     private List<VpnGateClient.Server> allServers = new ArrayList<>();
     private boolean loading;
+    /** Actual exit country per server IP (v0.4.2 pre-check). */
+    private final Map<String, ServerExitGeo.Result> exitByIp =
+            new HashMap<>();
+    private final Set<String> exitRequested = new HashSet<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,7 +53,7 @@ public class ServersActivity extends Activity {
                 14, Ui.MUTED, false));
         Ui.space(root, this, 6);
         root.addView(Ui.text(this,
-                "الدولة حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين.",
+                "الدولة حسب تصنيف VPN Gate؛ يفحص التطبيق دولة المخرج الفعلية لكل سيرفر ويعلّم غير المطابق بالأحمر قبل اختيارك.",
                 13.5f, Ui.RED, true));
 
         Ui.space(root, this, 16);
@@ -168,6 +176,7 @@ public class ServersActivity extends Activity {
         if (allServers.isEmpty()) return;
         String query = searchInput.getText().toString().trim().toLowerCase(Locale.ROOT);
         int shown = 0;
+        List<VpnGateClient.Server> shownServers = new ArrayList<>();
         for (VpnGateClient.Server s : allServers) {
             if (shown >= 60) break;
             if (!query.isEmpty()
@@ -177,13 +186,44 @@ public class ServersActivity extends Activity {
                 continue;
             }
             listContainer.addView(serverRow(s, shown == 0));
+            shownServers.add(s);
             shown++;
         }
+        requestExitGeo(shownServers);
         if (shown == 0) {
             Ui.space(listContainer, this, 32);
             listContainer.addView(Ui.centered(this,
                     "لا توجد سيرفرات مطابقة لبحثك", 15, Ui.MUTED, false));
         }
+    }
+
+    /**
+     * Geolocate shown servers' IPs (cached 24h) and re-render
+     * with the actual exit country (v0.4.2). Only server IPs are
+     * sent to ipwho.is; failure leaves the row unmarked, never
+     * guessed.
+     */
+    private void requestExitGeo(List<VpnGateClient.Server> shown) {
+        List<String> ips = new ArrayList<>();
+        for (VpnGateClient.Server s : shown) {
+            if (s.ip == null || exitByIp.containsKey(s.ip)
+                    || exitRequested.contains(s.ip)) {
+                continue;
+            }
+            ServerExitGeo.Result hit = ServerExitGeo.cached(this, s.ip);
+            if (hit != null) {
+                exitByIp.put(s.ip, hit);
+            } else {
+                exitRequested.add(s.ip);
+                ips.add(s.ip);
+            }
+        }
+        if (ips.isEmpty()) return;
+        ServerExitGeo.lookupAsync(this, ips, results -> {
+            if (isFinishing()) return;
+            exitByIp.putAll(results);
+            renderList();
+        });
     }
 
     private View serverRow(VpnGateClient.Server s, boolean first) {
@@ -200,6 +240,27 @@ public class ServersActivity extends Activity {
         texts.addView(Ui.number(this, s.host + " • " + s.sessions + " جلسة",
                 12, Ui.FAINT, false));
         ((TextView) texts.getChildAt(1)).setGravity(Gravity.START);
+        ServerExitGeo.Result exit = exitByIp.get(s.ip);
+        if (exit != null) {
+            boolean mismatch = ServerExitGeo.classify(
+                    s.countryCode, exit)
+                    == ServerExitGeo.Status.MISMATCH;
+            texts.addView(Ui.text(this,
+                    mismatch
+                            ? "المخرج الفعلي: "
+                                    + ExitCountryChecker.arabicName(
+                                            exit.countryCode,
+                                            exit.countryName)
+                                    + " — لا يطابق "
+                                    + ExitCountryChecker.arabicName(
+                                            s.countryCode, s.country)
+                            : "المخرج الفعلي: "
+                                    + ExitCountryChecker.arabicName(
+                                            exit.countryCode,
+                                            exit.countryName)
+                                    + " ✓",
+                    12, mismatch ? Ui.RED : Ui.GREEN, true));
+        }
         row.addView(texts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -221,6 +282,39 @@ public class ServersActivity extends Activity {
     }
 
     private void onServerTapped(VpnGateClient.Server s) {
+        ServerExitGeo.Result exit = exitByIp.get(s.ip);
+        if (exit != null && ServerExitGeo.classify(s.countryCode, exit)
+                == ServerExitGeo.Status.MISMATCH) {
+            // Explicit warning + user's own choice (v0.4.2):
+            // a Romania-classified server exiting in Japan is
+            // never silently presented as Romania.
+            new AlertDialog.Builder(this)
+                    .setTitle("مخرج هذا السيرفر ليس "
+                            + ExitCountryChecker.arabicName(
+                                    s.countryCode, s.country))
+                    .setMessage("السيرفر " + s.host + " مصنّف "
+                            + ExitCountryChecker.arabicName(
+                                    s.countryCode, s.country)
+                            + " عند VPN Gate، لكن مخرج IP الفعلي "
+                            + ExitCountryChecker.arabicName(
+                                    exit.countryCode, exit.countryName)
+                            + ".\n\nإذا اتصلت به سيظهر موقعك "
+                            + ExitCountryChecker.arabicName(
+                                    exit.countryCode, exit.countryName)
+                            + " لا "
+                            + ExitCountryChecker.arabicName(
+                                    s.countryCode, s.country) + ".")
+                    .setPositiveButton("اختياره رغم ذلك", (d, w) -> {
+                        if (!VpnGateClient.disclosureAccepted(this)) {
+                            showDisclosure(s);
+                        } else {
+                            selectServer(s);
+                        }
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+            return;
+        }
         if (!VpnGateClient.disclosureAccepted(this)) {
             showDisclosure(s);
         } else {
@@ -236,7 +330,7 @@ public class ServersActivity extends Activity {
                         + "تشمل عنوان IP الحقيقي والوجهات، وكل سيرفر متطوع يحتفظ بسجلات حزم لأسبوعين.\n"
                         + "• لا نعدك بالخصوصية على هذه السيرفرات، فهي لتغيير IP وتجاوز الحجب فقط.\n"
                         + "• السرعة والاستمرار غير مضمونين، وقد يختفي أي سيرفر في أي وقت.\n"
-                        + "• دولة السيرفر حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين؛ بعد الاتصال يفحص التطبيق دولة المخرج بطلب خفيف لخدمة فحص IP (Cloudflare أو ipwho.is أو ip-api.com؛ ترى عنوان مخرج النفق فقط، دون أي بيانات عنك) ويعرضها في الرئيسية.\n"
+                        + "• دولة السيرفر حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين؛ قبل الاتصال يفحص التطبيق دولة مخرج كل سيرفر مرشح عبر ipwho.is (تُرسل عناوين السيرفرات فقط، دون أي بيانات عنك) ولا يتصل تلقائياً إلا بمخرج يطابق الدولة المختارة، وبعد الاتصال يعيد فحص المخرج الفعلي ويعرضه في الرئيسية.\n"
                         + "• المصدر: قائمة VPN Gate العامة من جامعة تسوكوبا، اليابان.")
                 .setPositiveButton("فهمت وأوافق", (d, w) -> {
                     VpnGateClient.setDisclosureAccepted(this, true);

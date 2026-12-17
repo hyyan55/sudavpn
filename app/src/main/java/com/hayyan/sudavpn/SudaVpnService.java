@@ -87,6 +87,20 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
     private static volatile StateCallback callback;
     private static volatile SudaVpnService instance;
     private static volatile LoggingThread engine;
+    /**
+     * Worker threads of replaced engines (v0.4.2). stopVPN() does
+     * not join the old engine thread, and a new attempt starts
+     * 900ms later in this same service: without this guard a late
+     * DISCONNECTED / tun_builder callback from the OLD engine
+     * could fail the NEW attempt or pollute its tun state —
+     * a provable in-code race matching «يفصل بعد ثوانٍ». Callbacks
+     * arriving on a stale worker thread are ignored; callbacks
+     * from any other thread (the live engine) pass.
+     */
+    private static final java.util.Set<Thread> staleWorkers =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<>());
+    private volatile Thread engineWorker;
 
     // Tun state collected from engine callbacks, reset per engine.
     private String sessionLabel = "SudaVPN";
@@ -201,7 +215,9 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
         LoggingThread thread = new LoggingThread(this, configText);
         engine = thread;
         EngineLog.add("engine start: " + sessionLabel);
-        new Thread(thread, "sudavpn-openvpn3").start();
+        Thread worker = new Thread(thread, "sudavpn-openvpn3");
+        engineWorker = worker;
+        worker.start();
     }
 
     private void stopEngine() {
@@ -213,6 +229,14 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
     private void stopEngineLocked() {
         LoggingThread current = engine;
         engine = null;
+        if (engineWorker != null) {
+            staleWorkers.add(engineWorker);
+            engineWorker = null;
+            // Keep only the most recent few stale workers.
+            while (staleWorkers.size() > 4) {
+                staleWorkers.remove(staleWorkers.iterator().next());
+            }
+        }
         if (current != null) {
             EngineLog.add("engine stop requested");
             try {
@@ -264,9 +288,15 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
         }
     }
 
+    /** True when the caller is a replaced engine's worker. */
+    private boolean staleCaller() {
+        return staleWorkers.contains(Thread.currentThread());
+    }
+
     // ---- IOpenVPNService: tun state collected from the core ----
 
     void noteReroute(boolean ipv4, boolean ipv6, long flags) {
+        if (staleCaller()) return;
         rerouteV4 = ipv4;
         rerouteV6 = ipv6;
         EngineLog.add("tun_builder_reroute_gw ipv4=" + ipv4
@@ -275,11 +305,13 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void setMtu(int mtu) {
+        if (staleCaller()) return;
         if (mtu > 0) this.mtu = mtu;
     }
 
     @Override
     public void addDNS(String dns) {
+        if (staleCaller()) return;
         if (dns != null && !dns.isEmpty() && !dnsServers.contains(dns)) {
             dnsServers.add(dns);
         }
@@ -287,6 +319,7 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void addRoute(CIDRIP route, boolean included) {
+        if (staleCaller()) return;
         if (route == null) return;
         String[] entry = {route.getIp(), String.valueOf(route.getLen())};
         (included ? positiveRoutes : excludedRoutes).add(entry);
@@ -297,6 +330,7 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
     @Override
     public void addRoute(String dest, String mask, String gateway,
                          String device) {
+        if (staleCaller()) return;
         if (dest == null) return;
         int prefix = maskToPrefix(mask);
         boolean viaTun = "vpnservice-tun".equals(device)
@@ -311,6 +345,7 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void addRoutev6(String network, String device) {
+        if (staleCaller()) return;
         if (network == null) return;
         String[] parts = network.split("/");
         String addr = parts[0];
@@ -325,6 +360,7 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void setDomain(String domain) {
+        if (staleCaller()) return;
         this.domain = domain;
     }
 
@@ -336,6 +372,7 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void setLocalIP(CIDRIP ip) {
+        if (staleCaller()) return;
         localIp = ip;
         if (ip != null) {
             EngineLog.add("setLocalIP " + ip.getIp() + "/" + ip.getLen());
@@ -344,6 +381,7 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void setLocalIPv6(String ip) {
+        if (staleCaller()) return;
         localIpv6 = ip;
         EngineLog.add("setLocalIPv6 " + ip);
     }
@@ -373,6 +411,10 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void openvpnStopped() {
+        if (staleCaller()) {
+            EngineLog.add("openvpnStopped from stale engine ignored");
+            return;
+        }
         EngineLog.add("openvpnStopped");
         StateCallback cb = callback;
         if (cb != null) cb.onStopped();
@@ -380,6 +422,7 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
 
     @Override
     public void updateStateThread(ConnectionState state) {
+        if (staleCaller()) return;
         StateCallback cb = callback;
         if (cb != null && state != null) cb.onState(state);
     }
@@ -392,6 +435,10 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
      */
     @Override
     public ParcelFileDescriptor openTun() {
+        if (staleCaller()) {
+            EngineLog.add("openTun from stale engine ignored");
+            return null;
+        }
         if (localIp == null) {
             EngineLog.add("openTun FAILED: no local IP from core");
             return null;
@@ -571,14 +618,28 @@ public class SudaVpnService extends VpnService implements IOpenVPNService {
             return super.connect();
         }
 
+        boolean isStale() {
+            return engine != this;
+        }
+
         @Override
         public void log(ClientAPI_LogInfo info) {
-            if (info != null) EngineLog.add(info.getText());
-            super.log(info);
+            if (info != null) {
+                EngineLog.add((isStale() ? "[stale] " : "")
+                        + info.getText());
+            }
+            if (!isStale()) super.log(info);
         }
 
         @Override
         public void event(ClientAPI_Event event) {
+            if (isStale()) {
+                if (event != null) {
+                    EngineLog.add("[stale] EVENT " + event.getName()
+                            + " ignored");
+                }
+                return;
+            }
             if (event != null) {
                 if ("AUTH_FAILED".equals(event.getName())) {
                     StateCallback cb = callback;
