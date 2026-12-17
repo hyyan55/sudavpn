@@ -1,13 +1,18 @@
 package com.hayyan.sudavpn;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 public class SettingsActivity extends Activity {
 
@@ -46,6 +51,28 @@ public class SettingsActivity extends Activity {
         diagText.setTextIsSelectable(true);
         diag.addView(diagText);
         root.addView(diag);
+        Ui.space(root, this, 10);
+        Button copyDiag = Ui.secondaryButton(this, "نسخ التشخيص");
+        copyDiag.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48)));
+        copyDiag.setOnClickListener(v -> {
+            String text = DiagnosticsStore.load(this);
+            if (text == null) {
+                Toast.makeText(this,
+                        "لا يوجد تشخيص محفوظ بعد", Toast.LENGTH_SHORT)
+                        .show();
+                return;
+            }
+            ClipboardManager clipboard = (ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(
+                        ClipData.newPlainText("SudaVPN diagnostics", text));
+                Toast.makeText(this, "تم نسخ التشخيص",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        root.addView(copyDiag);
 
         Ui.space(root, this, 24);
         root.addView(sectionLabel("عن التطبيق"));
@@ -53,7 +80,9 @@ public class SettingsActivity extends Activity {
         about.addView(Ui.text(this, "SudaVPN", 17, Ui.INK, true));
         Ui.space(about, this, 4);
         about.addView(Ui.text(this,
-                "الإصدار 0.3.1 (نسخة اختبار)\n"
+                // Read from the package, never hardcoded: this
+                // card said 0.3.1 while the app was 0.3.9.
+                "الإصدار " + AppVersion.name(this) + " (نسخة اختبار)\n"
                         + "مفتوح المصدر بترخيص AGPLv3: github.com/hyyan55/sudavpn\n"
                         + "سيرفرات VPN Gate مصدرها القائمة العامة لمشروع VPN Gate الأكاديمي، "
                         + "جامعة تسوكوبا، اليابان، ويديرها متطوعون. "

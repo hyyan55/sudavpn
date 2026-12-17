@@ -151,7 +151,9 @@ final class VpnGateClient {
         HttpURLConnection conn = (HttpURLConnection) new URL(LIST_URL).openConnection();
         conn.setConnectTimeout(connectMs);
         conn.setReadTimeout(readMs);
-        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.7 (Android; VPN Gate client)");
+        conn.setRequestProperty("User-Agent",
+                    "SudaVPN/" + AppVersion.cachedOrUnknown()
+                            + " (Android; VPN Gate client)");
         conn.setRequestProperty("Accept", "text/csv, text/plain");
         int code = conn.getResponseCode();
         if (code != 200) {

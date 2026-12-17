@@ -128,7 +128,8 @@ final class FlagLoader {
                     "https://flagcdn.com/w80/" + code + ".png").openConnection();
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(15_000);
-            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.1 (Android)");
+            conn.setRequestProperty("User-Agent",
+                    AppVersion.userAgent(a, null));
             if (conn.getResponseCode() != 200) {
                 conn.disconnect();
                 return null;

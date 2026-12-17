@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -49,6 +50,32 @@
         <activity
             android:name=".DisclosureActivity"
             android:exported="false" />
+
+        <!-- SudaVPN's own OpenVPN VpnService (v0.4.0): runs the
+             OpenVPN3 engine in-process with captured engine log and
+             forced default routes. The tim06 library service is
+             removed below: it ran in a separate ":openvpn" process,
+             discarded every engine log line in its release AAR, and
+             never sent traffic updates. -->
+        <service
+            android:name=".SudaVpnService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn" />
+        </service>
+        <service
+            android:name="com.tim.openvpn.service.OpenVPNService"
+            tools:node="remove" />
 
         <!-- The WireGuard VpnService itself is declared by the tunnel library
              (com.wireguard.android.backend.GoBackend$VpnService). -->

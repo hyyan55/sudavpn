@@ -1,22 +1,15 @@
 package com.hayyan.sudavpn;
 
-import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
-import android.content.ServiceConnection;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
 
-import com.tim.basevpn.IConnectionStateListener;
-import com.tim.basevpn.IVPNService;
 import com.tim.basevpn.state.ConnectionState;
 import com.tim.openvpn.configuration.OpenVPNConfig;
-import com.tim.openvpn.service.OpenVPNService;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -78,6 +71,19 @@ import java.util.Set;
  * on reconnect in favour of the next same-country alternative
  * (moved to the end of the list, last resort only); a stable
  * 5-minute session resets its counter.
+ *
+ * v0.4.0 root overhaul («حل المشاكل من جذورها»): the library
+ * OpenVPNService is gone. Bytecode inspection proved it discarded
+ * every engine log line (debug-gated logger in a release AAR),
+ * never invoked trafficUpdate (diagnostics tx/rx always 0), and
+ * ran in a separate ":openvpn" process where our +1.5s callback
+ * re-registration and failover stop/start intents could race the
+ * next attempt's engine. SudaVpnService now runs the engine
+ * in-process, captures the last 100 engine log/event/tun-builder
+ * lines into diagnostics, forces 0.0.0.0/0 (+ ::/0 with IPv6) and
+ * DNS in the tun builder after the exit check returned SD (real
+ * IP) while "connected", and reports real core transport stats
+ * 10s after connecting with a zero-traffic warning.
  */
 final class OpenVpnSessionManager {
     interface Listener {
@@ -107,7 +113,7 @@ final class OpenVpnSessionManager {
     /** A silent attempt (handshake never started) fails faster. */
     private static final long SILENT_TIMEOUT_MS = 8_000;
     private static final long FAILOVER_DELAY_MS = 900;
-    /** The binder reports a hardcoded initial DISCONNECTED on attach. */
+    /** Grace for a stale DISCONNECTED right at attempt start. */
     private static final long INITIAL_STATE_GRACE_MS = 2_500;
     /** Reconnect rounds after an unexpected drop before giving up. */
     private static final int MAX_RECONNECT_ROUNDS = 8;
@@ -144,8 +150,6 @@ final class OpenVpnSessionManager {
 
     private final Context appContext;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private IVPNService stateBinder;
-    private boolean bindRequested;
     private ConnectionState state = ConnectionState.DISCONNECTED;
     private Listener listener;
     private boolean userStopped;
@@ -177,14 +181,13 @@ final class OpenVpnSessionManager {
     private Runnable silentRunnable;
     private Runnable failoverRunnable;
     private Runnable reconnectRunnable;
-    private Runnable ensureRunnable;
     private Runnable exitCheckRunnable;
     private Runnable keepaliveRunnable;
-    /** Last engine state + when, and last traffic totals (v0.3.9
-     *  diagnostics: what the engine said right before a drop). */
+    private Runnable statsRunnable;
+    /** Last engine state + when (diagnostics before a drop). Real
+     *  traffic totals come from SudaVpnService.transportStats();
+     *  the library AIDL totals were always 0 (never invoked). */
     private String lastEngineEvent = "";
-    private long lastTxTotal;
-    private long lastRxTotal;
     /** Actual exit country (v0.3.6), checked once per winning server. */
     private ExitCountryChecker.Result exitResult;
     private String exitCheckedKey;
@@ -299,8 +302,9 @@ final class OpenVpnSessionManager {
         candidates = new ArrayList<>(newCandidates);
         sawTimeout = false;
         sawEngineEnd = false;
+        EngineLog.clear();
         attemptLog = new StringBuilder();
-        attemptLog.append("SudaVPN ").append("0.3.9")
+        attemptLog.append("SudaVPN ").append(AppVersion.name(appContext))
                 .append(" — محاولة اتصال VPN Gate\n")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new Date()))
@@ -363,6 +367,7 @@ final class OpenVpnSessionManager {
 
     void disconnect() {
         stopKeepaliveTraffic();
+        cancelStatsCheck();
         userStopped = true;
         wantConnected = false;
         reconnecting = false;
@@ -371,8 +376,7 @@ final class OpenVpnSessionManager {
         generation++;
         cancelPending();
         unregisterNetworkCallback();
-        releaseStateConnection();
-        OpenVPNService.Companion.stopService(appContext);
+        SudaVpnService.stop(appContext);
         state = ConnectionState.DISCONNECTED;
         attemptIndex = -1;
         notifyListener();
@@ -424,14 +428,11 @@ final class OpenVpnSessionManager {
         log("  routing=redirect-gateway def1 (كل الحركة عبر النفق)"
                 + " dns=1.1.1.1,8.8.8.8");
         state = ConnectionState.CONNECTING;
-        // The only entry point that actually delivers the config.
-        OpenVPNService.Companion.startService(
-                appContext, config, null, new String[0]);
-        ensureStateConnection();
-        // Registration can race the START intent replacing the
-        // callback list; repeat it once the service has settled.
-        ensureRunnable = this::ensureStateConnection;
-        main.postDelayed(ensureRunnable, 1_500);
+        // Own in-process service (v0.4.0): direct state callback,
+        // captured engine log, forced tun routes. No AIDL binder,
+        // no re-registration replay, no cross-process stop race.
+        SudaVpnService.start(appContext, config.getConfiguration(),
+                candidate.label, stateCallback);
         silentRunnable = () -> {
             if (gen == generation && token == attemptToken
                     && !attemptResolved && isConnecting()
@@ -466,13 +467,11 @@ final class OpenVpnSessionManager {
         if (silentRunnable != null) main.removeCallbacks(silentRunnable);
         if (failoverRunnable != null) main.removeCallbacks(failoverRunnable);
         if (reconnectRunnable != null) main.removeCallbacks(reconnectRunnable);
-        if (ensureRunnable != null) main.removeCallbacks(ensureRunnable);
         if (exitCheckRunnable != null) {
             main.removeCallbacks(exitCheckRunnable);
         }
         timeoutRunnable = silentRunnable = failoverRunnable
-                = reconnectRunnable = ensureRunnable
-                = exitCheckRunnable = null;
+                = reconnectRunnable = exitCheckRunnable = null;
     }
 
     /**
@@ -491,7 +490,7 @@ final class OpenVpnSessionManager {
         cancelPending();
         long secs = (System.currentTimeMillis() - attemptStartMs) / 1000;
         log("  فشلت بعد " + secs + " ث: " + reason);
-        OpenVPNService.Companion.stopService(appContext);
+        SudaVpnService.stop(appContext);
         if (handshakeFailed
                 && attemptProfile == OpenVpnConfigFactory.PROFILE_AES_GCM) {
             // Same server, alternate cipher profile, once.
@@ -530,98 +529,80 @@ final class OpenVpnSessionManager {
                 + "جرّب سيرفراً آخر من القائمة أو حدّثها ثم أعد المحاولة."
                 + (failureNote.isEmpty() ? "" : " " + failureNote);
         log("النتيجة: فشل كل المحاولات");
-        DiagnosticsStore.save(appContext, attemptLog.toString());
+        saveDiagnostics();
         attemptIndex = -1;
         notifyListener();
         if (listener != null) {
-            listener.onFailure(arabic, attemptLog.toString());
+            listener.onFailure(arabic, diagnosticsText());
         }
     }
 
-    private final IConnectionStateListener stateListener =
-            new IConnectionStateListener.Stub() {
+    /**
+     * Direct in-process state callback from SudaVpnService
+     * (v0.4.0). Replaces the library AIDL binder whose
+     * re-registration could replay a stale DISCONNECTED into a
+     * live attempt and whose stop/start intents raced across the
+     * ":openvpn" process.
+     */
+    private final SudaVpnService.StateCallback stateCallback =
+            new SudaVpnService.StateCallback() {
                 @Override
-                public void stateChanged(ConnectionState status) {
+                public void onState(ConnectionState status) {
                     main.post(() -> onEngineState(status));
                 }
 
                 @Override
-                public void trafficUpdate(long txRate, long rxRate,
-                                          long txTotal, long rxTotal) {
-                    lastTxTotal = txTotal;
-                    lastRxTotal = rxTotal;
+                public void onStopped() {
+                    main.post(() -> onEngineState(
+                            ConnectionState.DISCONNECTED));
                 }
             };
 
-    private final ServiceConnection serviceConnection = new ServiceConnection() {
-        @Override
-        public void onServiceConnected(ComponentName name, IBinder service) {
-            stateBinder = IVPNService.Stub.asInterface(service);
-            try {
-                if (stateBinder != null) {
-                    stateBinder.registerCallback(stateListener);
-                }
-            } catch (Exception ignored) {
-                stateBinder = null;
-            }
-        }
-
-        @Override
-        public void onServiceDisconnected(ComponentName name) {
-            stateBinder = null;
-            bindRequested = false;
-        }
-    };
-
-    /**
-     * Bind only to receive state callbacks. The binder exists only
-     * after the service received a START intent (initDependencies),
-     * so this is called right after startService; binding earlier
-     * returns a null binder and no callbacks ever arrive.
-     */
-    private void ensureStateConnection() {
-        if (stateBinder != null) {
-            // Each START intent recreates the service callback list,
-            // so re-register for every attempt. Unregister first so
-            // exactly one entry exists even if the list was kept.
-            try {
-                stateBinder.unregisterCallback(stateListener);
-            } catch (Exception ignored) {
-            }
-            try {
-                stateBinder.registerCallback(stateListener);
-            } catch (Exception e) {
-                stateBinder = null;
-                bindRequested = false;
-            }
-            return;
-        }
-        if (bindRequested) return;
-        bindRequested = true;
-        try {
-            appContext.bindService(
-                    new Intent(appContext, OpenVPNService.class),
-                    serviceConnection, Context.BIND_AUTO_CREATE);
-        } catch (Exception e) {
-            bindRequested = false;
-        }
+    /** Attempt log + last 100 engine lines, as shown in Settings. */
+    private String diagnosticsText() {
+        return attemptLog.toString()
+                + "\n— سجل المحرك (آخر " + EngineLog.MAX_LINES
+                + " سطر) —\n" + EngineLog.snapshot();
     }
 
-    /** Unregister the state listener and unbind; no stale callbacks. */
-    private void releaseStateConnection() {
-        if (stateBinder != null) {
-            try {
-                stateBinder.unregisterCallback(stateListener);
-            } catch (Exception ignored) {
+    private void saveDiagnostics() {
+        DiagnosticsStore.save(appContext, diagnosticsText());
+    }
+
+    /**
+     * Real traffic proof 10s after connecting (v0.4.0): core
+     * transport stats, with an explicit zero-traffic warning.
+     * The old AIDL totals were always 0 because the library never
+     * invoked trafficUpdate, so they proved nothing either way.
+     */
+    private void scheduleStatsCheck() {
+        cancelStatsCheck();
+        final long since = connectedSinceMs;
+        statsRunnable = () -> {
+            if (!isConnected() || connectedSinceMs != since) return;
+            long[] stats = SudaVpnService.transportStats();
+            if (stats == null) {
+                log("حركة النفق بعد 10 ثوانٍ: تعذّر قراءة إحصاءات"
+                        + " المحرك");
+            } else {
+                log("حركة النفق بعد 10 ثوانٍ: in=" + stats[0]
+                        + " out=" + stats[1] + " بايت، حزم in="
+                        + stats[2] + " out=" + stats[3]);
+                if (stats[0] == 0 && stats[1] == 0) {
+                    log("تحذير: لا حركة عبر النفق بعد 10 ثوانٍ من"
+                            + " الاتصال — المسارات أو قناة البيانات"
+                            + " لا تمرّر حركة");
+                }
             }
-            stateBinder = null;
-        }
-        if (bindRequested) {
-            try {
-                appContext.unbindService(serviceConnection);
-            } catch (Exception ignored) {
-            }
-            bindRequested = false;
+            saveDiagnostics();
+        };
+        main.postDelayed(statsRunnable, 10_000);
+    }
+
+    private void cancelStatsCheck() {
+        if (statsRunnable != null) {
+            main.removeCallbacks(statsRunnable);
+            statsRunnable = null;
         }
     }
 
@@ -677,9 +658,10 @@ final class OpenVpnSessionManager {
                         + " (redirect-gateway def1)");
                 log("النتيجة: نجاح عبر "
                         + candidates.get(attemptIndex).label);
-                DiagnosticsStore.save(appContext, attemptLog.toString());
+                saveDiagnostics();
                 Candidate winner = candidates.get(attemptIndex);
                 startKeepaliveTraffic();
+                scheduleStatsCheck();
                 maybeCheckExitCountry(winner);
                 if (winner.server != null
                         && winner.countryCode != null
@@ -730,19 +712,31 @@ final class OpenVpnSessionManager {
             return;
         }
         exitCheckInFlightKey = key;
+        final long since = connectedSinceMs;
         // Let routes settle so the request really exits the tunnel.
         exitCheckRunnable = () -> ExitCountryChecker.checkAsync(outcome ->
                 main.post(() -> {
                     if (!key.equals(exitCheckInFlightKey)) return;
                     exitCheckInFlightKey = null;
+                    // v0.4.0: a result that lands after the tunnel
+                    // dropped (or after reconnecting elsewhere)
+                    // may have travelled over the real network —
+                    // that is how an SD/real-IP result can appear
+                    // for a tunnel that was routing correctly.
+                    // Discard it and allow a fresh check.
+                    if (!isConnected() || connectedSinceMs != since) {
+                        log("فحص المخرج الفعلي: أُلغيت نتيجته لأن"
+                                + " الاتصال انقطع/تغيّر أثناء الفحص");
+                        saveDiagnostics();
+                        return;
+                    }
                     exitCheckedKey = key;
                     ExitCountryChecker.Result result = outcome.result;
                     if (result == null) {
                         log("فحص المخرج الفعلي: تعذّر الفحص"
                                 + " (لا يؤثر على الاتصال) — السبب: "
                                 + outcome.error);
-                        DiagnosticsStore.save(appContext,
-                                attemptLog.toString());
+                        saveDiagnostics();
                         return;
                     }
                     exitResult = result;
@@ -757,7 +751,12 @@ final class OpenVpnSessionManager {
                                     ? " — يختلف عن دولة السيرفر ("
                                             + winner.countryCode + ")"
                                     : " — مطابق لدولة السيرفر"));
-                    DiagnosticsStore.save(appContext, attemptLog.toString());
+                    if ("SD".equalsIgnoreCase(result.countryCode)) {
+                        log("تحذير تسرب: المخرج SD (السودان) أثناء"
+                                + " الاتصال — الحركة لا تمر عبر"
+                                + " النفق أو الفحص خرج خارجه");
+                    }
+                    saveDiagnostics();
                     notifyListener();
                 }));
         main.postDelayed(exitCheckRunnable, 5_000);
@@ -769,12 +768,16 @@ final class OpenVpnSessionManager {
         // event racing the engine end, must not double-schedule.
         if (reconnecting || state != ConnectionState.CONNECTED) return;
         stopKeepaliveTraffic();
+        cancelStatsCheck();
         long upMs = connectedSinceMs > 0
                 ? System.currentTimeMillis() - connectedSinceMs : 0;
         long upSecs = upMs / 1000;
+        long[] dropStats = SudaVpnService.transportStats();
         log("  آخر حدث محرك: " + lastEngineEvent
-                + "، حركة النفق tx=" + lastTxTotal
-                + " rx=" + lastRxTotal + " بايت");
+                + (dropStats != null
+                        ? "، حركة النفق in=" + dropStats[0]
+                                + " out=" + dropStats[1] + " بايت"
+                        : "، إحصاءات المحرك غير متاحة"));
         log("انقطع الاتصال فجأة بعد " + upSecs + " ث (" + cause + ") في "
                 + new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()));
         connectedSinceMs = 0;
@@ -799,7 +802,7 @@ final class OpenVpnSessionManager {
         dropped = true;
         if (!wantConnected || userStopped) {
             state = ConnectionState.DISCONNECTED;
-            DiagnosticsStore.save(appContext, attemptLog.toString());
+            saveDiagnostics();
             notifyListener();
             return;
         }
@@ -807,7 +810,7 @@ final class OpenVpnSessionManager {
         if (upSecs >= 60) reconnectRound = 0;
         state = ConnectionState.CONNECTING;
         reconnecting = true;
-        DiagnosticsStore.save(appContext, attemptLog.toString());
+        saveDiagnostics();
         notifyListener();
         scheduleReconnectRound(generation);
     }
@@ -826,7 +829,7 @@ final class OpenVpnSessionManager {
         if (!hasUnderlyingNetwork()) {
             waitingForNetwork = true;
             log("  لا شبكة حالياً؛ الانتظار حتى تعود بدل حرق المحاولات");
-            DiagnosticsStore.save(appContext, attemptLog.toString());
+            saveDiagnostics();
             notifyListener();
             return;
         }
@@ -867,7 +870,7 @@ final class OpenVpnSessionManager {
         log("  إعادة اتصال: جولة " + reconnectRound + "/"
                 + MAX_RECONNECT_ROUNDS + " بعد " + (delay / 1000)
                 + " ث، البدء بـ" + candidates.get(start).label);
-        DiagnosticsStore.save(appContext, attemptLog.toString());
+        saveDiagnostics();
         notifyListener();
         reconnectRunnable = () -> {
             if (gen == generation && wantConnected && !userStopped
@@ -930,9 +933,19 @@ final class OpenVpnSessionManager {
                         if (underlyingNetworks.isEmpty()
                                 && !hasUnderlyingNetwork()
                                 && isConnected()) {
-                            log("فُقدت الشبكة أثناء الاتصال");
-                            OpenVPNService.Companion.stopService(appContext);
-                            onUnexpectedDrop("فقدان الشبكة");
+                            // v0.4.0 audit: this callback used to
+                            // stopService() + force a drop. A
+                            // transient onLost (capability change
+                            // when the VPN establishes, dual-SIM
+                            // churn) could kill a healthy tunnel
+                            // and look like a sudden disconnect.
+                            // Now it only logs: if the network is
+                            // really gone the engine errors and
+                            // auto-reconnect waits for its return.
+                            log("فُقدت الشبكة أثناء الاتصال"
+                                    + " (لا إيقاف قسري؛ المحرك"
+                                    + " وإعادة الاتصال يتعاملان)");
+                            saveDiagnostics();
                         }
                     });
                 }

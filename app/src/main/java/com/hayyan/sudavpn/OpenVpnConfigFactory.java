@@ -171,7 +171,11 @@ final class OpenVpnConfigFactory {
             if (isDroppedDirective(lower)) continue;
             out.append(raw).append('\n');
         }
-        out.append("verb 4\n");
+        // verb 5 (v0.4.0): engine log is now captured by
+        // SudaVpnService.LoggingThread instead of being discarded
+        // by the library's debug-gated logger, so raise verbosity
+        // enough to see route/push/TLS detail in diagnostics.
+        out.append("verb 5\n");
         out.append("cipher ").append(profileCipher(profile)).append("\n");
         out.append("data-ciphers ")
                 .append(profileDataCiphers(profile)).append("\n");
@@ -213,7 +217,15 @@ final class OpenVpnConfigFactory {
         out.append("tls-timeout 10\n");
         // All traffic + DNS through the tunnel, exactly once (any
         // served copies were stripped above), independent of push.
+        // Local redirect-gateway/dhcp-option ARE honoured by the
+        // OpenVPN3 core: cliopt.hpp aggregates them into push_base
+        // (they are not in settings_pushonlyoptions like ping).
+        // v0.4.0 belt-and-braces: SudaVpnService also forces
+        // 0.0.0.0/0 (and ::/0 when IPv6 is in play) in the Android
+        // tun builder itself, after the user's exit check returned
+        // SD (real IP) while "connected" on v0.3.9.
         out.append("redirect-gateway def1\n");
+        out.append("redirect-gateway def1 ipv6\n");
         out.append("dhcp-option DNS 1.1.1.1\n");
         out.append("dhcp-option DNS 8.8.8.8\n");
         out.append("<auth-user-pass>\nvpn\nvpn\n</auth-user-pass>\n");

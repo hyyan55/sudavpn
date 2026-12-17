@@ -107,7 +107,9 @@ final class ExitCountryChecker {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(5_000);
             conn.setReadTimeout(5_000);
-            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.9 (Android)");
+            conn.setRequestProperty("User-Agent",
+                    "SudaVPN/" + AppVersion.cachedOrUnknown()
+                            + " (Android)");
             conn.setRequestProperty("Accept", "application/json,text/plain");
             int code = conn.getResponseCode();
             if (code != 200) {
