@@ -23,9 +23,17 @@ import java.util.regex.Pattern;
  *   and the library never calls provide_creds(). VPN Gate's public
  *   credentials are username "vpn" / password "vpn" (vpngate.net),
  *   embedded inline, which the OpenVPN3 core reads as embedded creds.
- * - Retry directives are tightened so a dead volunteer server fails
- *   in seconds and failover can move on, instead of the core
- *   restarting the same server for a minute.
+ * - Stability (v0.3.2, after a sudden drop on the user's phone):
+ *   the old connect-retry-max 1 made the core give up after a single
+ *   transient failure, and no keepalive was set, so a silent mobile
+ *   network stall killed the tunnel with no recovery. Now: ping
+ *   every 10s, restart only after 180s of silence (long enough for
+ *   mobile stalls, short enough to recover), persist-tun/persist-key
+ *   across restarts, reneg-sec 3600 with a generous 120s hand-window
+ *   and 3600s tran-window so hourly rekeying does not drop the
+ *   tunnel, and NO connect-retry-max so the core keeps retrying;
+ *   the app-level 20s attempt timeout still bounds the first connect
+ *   so failover to another server stays fast.
  * Certificates and all other directives are kept exactly as served.
  */
 final class OpenVpnConfigFactory {
@@ -120,9 +128,16 @@ final class OpenVpnConfigFactory {
         out.append("verb 4\n");
         out.append("cipher CHACHA20-POLY1305\n");
         out.append("data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM\n");
-        out.append("connect-retry 1 5\n");
-        out.append("connect-retry-max 1\n");
-        out.append("resolv-retry 5\n");
+        out.append("connect-retry 2 30\n");
+        out.append("resolv-retry 30\n");
+        out.append("ping 10\n");
+        out.append("ping-restart 180\n");
+        out.append("persist-tun\n");
+        out.append("persist-key\n");
+        out.append("reneg-sec 3600\n");
+        out.append("hand-window 120\n");
+        out.append("tran-window 3600\n");
+        out.append("tls-timeout 10\n");
         out.append("<auth-user-pass>\nvpn\nvpn\n</auth-user-pass>\n");
         return out.toString();
     }
@@ -131,7 +146,9 @@ final class OpenVpnConfigFactory {
         String[] dropped = {
                 "cipher ", "cipher\t", "data-ciphers", "keysize",
                 "connect-retry", "resolv-retry", "auth-user-pass",
-                "verb ", "verb\t"
+                "verb ", "verb\t", "keepalive", "ping", "ping-exit",
+                "inactive", "persist-", "reneg-", "hand-window",
+                "tran-window", "tls-timeout", "explicit-exit-notify"
         };
         for (String d : dropped) {
             if (lowerTrimmed.startsWith(d)) return true;

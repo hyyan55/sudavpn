@@ -6,7 +6,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.net.VpnService;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -264,8 +267,10 @@ public class MainActivity extends Activity {
 
         boolean vpnGateSource = ConnectionSource.isVpnGate(this);
         String selected = VpnGateClient.selectedLabel(this);
+        boolean dropped = ovpn.isDropped() && !connected;
         statusText.setText(connecting ? "جارٍ الاتصال" : connected ? "متصل" : "غير متصل");
-        statusText.setTextColor(connected ? Ui.GREEN : Ui.INK);
+        statusText.setTextColor(connected ? Ui.GREEN
+                : dropped ? Ui.RED : Ui.INK);
         statusSubText.setText(preparingServers ? "جارٍ تجهيز قائمة السيرفرات…"
                 : ovpn.isConnecting() ? ovpn.connectingLabel()
                 : connecting ? "يتم إنشاء النفق المشفر…"
@@ -280,12 +285,29 @@ public class MainActivity extends Activity {
         powerLabel.setText(connecting ? "اضغط للإلغاء"
                 : connected ? "اضغط لقطع الاتصال" : "اضغط للاتصال");
 
+        // State colours (user request): white = normal/ready,
+        // filled Sudan green = connected, filled red = dropped,
+        // white with green ring (pulsing) = connecting/reconnecting.
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(connected ? Ui.GREEN_TINT : Ui.SURFACE);
-        bg.setStroke(Ui.dp(this, 2), connected ? Ui.GREEN : Ui.BORDER);
+        if (connected) {
+            bg.setColor(Ui.GREEN);
+            bg.setStroke(Ui.dp(this, 2), Ui.GREEN);
+            powerIcon.setColorFilter(0xFFFFFFFF);
+        } else if (dropped && !connecting) {
+            bg.setColor(Ui.RED);
+            bg.setStroke(Ui.dp(this, 2), Ui.RED);
+            powerIcon.setColorFilter(0xFFFFFFFF);
+        } else if (connecting) {
+            bg.setColor(0xFFFFFFFF);
+            bg.setStroke(Ui.dp(this, 3), dropped ? Ui.RED : Ui.GREEN);
+            powerIcon.setColorFilter(dropped ? Ui.RED : Ui.GREEN);
+        } else {
+            bg.setColor(0xFFFFFFFF);
+            bg.setStroke(Ui.dp(this, 2), Ui.BORDER);
+            powerIcon.setColorFilter(Ui.INK);
+        }
         powerButton.setBackground(bg);
-        powerIcon.setColorFilter(connected ? Ui.GREEN : Ui.MUTED);
         if (connecting) {
             if (pulse == null) {
                 pulse = ObjectAnimator.ofFloat(powerButton, "alpha", 1f, 0.45f);
@@ -388,6 +410,40 @@ public class MainActivity extends Activity {
         requestVpnPermissionThenConnect();
     }
 
+    /**
+     * Ask once, politely, to exempt SudaVPN from battery optimization:
+     * aggressive OEM battery savers kill the VPN service and look like
+     * a sudden disconnect. Declining is remembered and never re-asked.
+     */
+    private void maybeAskBatteryExemption() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                return;
+            }
+            android.content.SharedPreferences prefs =
+                    getSharedPreferences("sudavpn", MODE_PRIVATE);
+            if (prefs.getBoolean("battery_asked", false)) return;
+            prefs.edit().putBoolean("battery_asked", true).apply();
+            new AlertDialog.Builder(this)
+                    .setTitle("منع قطع الاتصال المفاجئ")
+                    .setMessage("بعض الهواتف توقف التطبيقات في الخلفية لتوفير البطارية، "
+                            + "فيُقطع الـVPN فجأة. اسمح لـSudaVPN بالعمل دون قيود بطارية "
+                            + "ليبقى الاتصال ثابتاً. يمكنك الرفض، ولن نسألك مرة أخرى.")
+                    .setPositiveButton("السماح", (d, w) -> {
+                        try {
+                            startActivity(new Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception ignored) {
+                        }
+                    })
+                    .setNegativeButton("لاحقاً", null)
+                    .show();
+        } catch (Exception ignored) {
+        }
+    }
+
     private void connectVpnGate() {
         if (VpnGateClient.selectedConfigText(this) == null) {
             // Selected before v0.3.0 stored configs: re-pick to store it.
@@ -401,6 +457,7 @@ public class MainActivity extends Activity {
                     .show();
             return;
         }
+        maybeAskBatteryExemption();
         pendingOvpnConnect = true;
         Intent prepare = VpnService.prepare(this);
         if (prepare != null) {
