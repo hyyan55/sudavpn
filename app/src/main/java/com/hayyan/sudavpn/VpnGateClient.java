@@ -6,6 +6,10 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -28,6 +32,11 @@ final class VpnGateClient {
     private static final String PREFS = "sudavpn_vpngate";
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static volatile List<Server> cache;
+    private static volatile long cacheAtMs;
+    /** v0.3.7: total fetch attempts before falling back to saved. */
+    static final int MAX_FETCH_ATTEMPTS = 3;
+    private static final long[] RETRY_DELAY_MS = {1_000, 2_500};
+    private static final String SAVED_LIST_FILE = "vpngate_list.csv";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private VpnGateClient() {}
@@ -61,8 +70,8 @@ final class VpnGateClient {
         void onError(String message);
     }
 
-    static void fetch(Callback callback) {
-        fetch(callback, 20_000, 60_000);
+    static void fetch(Context context, Callback callback) {
+        fetch(context, callback, 20_000, 60_000);
     }
 
     /**
@@ -71,46 +80,184 @@ final class VpnGateClient {
      * the hour — so connecting from a cached list tries dead
      * servers. Shorter timeouts bound the wait before the tap.
      */
-    static void fetchFresh(Callback callback) {
-        fetch(callback, 8_000, 15_000);
+    static void fetchFresh(Context context, Callback callback) {
+        fetch(context, callback, 8_000, 15_000);
     }
 
-    private static void fetch(Callback callback, int connectMs, int readMs) {
+    /**
+     * v0.3.7: the phone hit "Connection reset" on the single fetch
+     * attempt, fell back to the saved server alone, and that
+     * volunteer had died — total failure. Now the fetch retries up
+     * to 3 attempts on reset/timeout/5xx with a short pause, every
+     * successful list is persisted in full (configs included), and
+     * callers fall back to that saved list (same country only)
+     * instead of one saved server.
+     */
+    private static void fetch(Context context, Callback callback,
+                              int connectMs, int readMs) {
+        Context app = context.getApplicationContext();
         EXECUTOR.execute(() -> {
-            try {
-                List<Server> servers = fetchBlocking(connectMs, readMs);
-                cache = servers;
-                MAIN.post(() -> callback.onServers(servers));
-            } catch (Exception e) {
-                String msg = e.getMessage() != null ? e.getMessage() : "خطأ غير معروف";
-                MAIN.post(() -> callback.onError(msg));
+            Exception last = null;
+            for (int attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt++) {
+                try {
+                    String raw = fetchRawBlocking(connectMs, readMs);
+                    List<Server> servers = parseList(raw);
+                    if (servers.isEmpty()) {
+                        throw new IOException("القائمة فارغة أو تغيّر شكلها");
+                    }
+                    long now = System.currentTimeMillis();
+                    cache = servers;
+                    cacheAtMs = now;
+                    saveList(app, raw, now);
+                    MAIN.post(() -> callback.onServers(servers));
+                    return;
+                } catch (Exception e) {
+                    last = e;
+                    if (attempt == MAX_FETCH_ATTEMPTS || !isRetryable(e)) {
+                        break;
+                    }
+                    try {
+                        Thread.sleep(RETRY_DELAY_MS[attempt - 1]);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
             }
+            String msg = last != null && last.getMessage() != null
+                    ? last.getMessage() : "خطأ غير معروف";
+            MAIN.post(() -> callback.onError(msg));
         });
     }
 
-    private static List<Server> fetchBlocking(int connectMs, int readMs)
+    /** Reset/timeout/network and 5xx are worth another attempt. */
+    static boolean isRetryable(Exception e) {
+        if (e instanceof HttpStatusException) {
+            return ((HttpStatusException) e).code >= 500;
+        }
+        return e instanceof IOException;
+    }
+
+    static final class HttpStatusException extends IOException {
+        final int code;
+        HttpStatusException(int code) {
+            super("رد الخادم برمز " + code);
+            this.code = code;
+        }
+    }
+
+    private static String fetchRawBlocking(int connectMs, int readMs)
             throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(LIST_URL).openConnection();
         conn.setConnectTimeout(connectMs);
         conn.setReadTimeout(readMs);
-        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.5 (Android; VPN Gate client)");
+        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.7 (Android; VPN Gate client)");
         conn.setRequestProperty("Accept", "text/csv, text/plain");
         int code = conn.getResponseCode();
-        if (code != 200) throw new Exception("رد الخادم برمز " + code);
-        List<Server> servers = new ArrayList<>();
+        if (code != 200) {
+            conn.disconnect();
+            throw new HttpStatusException(code);
+        }
+        StringBuilder raw = new StringBuilder(1 << 20);
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 conn.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                Server s = parseLine(line);
-                if (s != null) servers.add(s);
-            }
+            char[] buf = new char[8192];
+            int n;
+            while ((n = reader.read(buf)) != -1) raw.append(buf, 0, n);
         } finally {
             conn.disconnect();
         }
-        if (servers.isEmpty()) throw new Exception("القائمة فارغة أو تغيّر شكلها");
+        return raw.toString();
+    }
+
+    /** Parse + score-sort a raw CSV list body. */
+    static List<Server> parseList(String raw) {
+        List<Server> servers = new ArrayList<>();
+        if (raw != null) {
+            for (String line : raw.split("\\R")) {
+                Server srv = parseLine(line);
+                if (srv != null) servers.add(srv);
+            }
+        }
         Collections.sort(servers, (x, y) -> Long.compare(y.score, x.score));
         return servers;
+    }
+
+    // ---- Persisted last-good list (v0.3.7 fallback) ----
+
+    static final class SavedList {
+        final List<Server> servers;
+        final long savedAtMs;
+        SavedList(List<Server> servers, long savedAtMs) {
+            this.servers = servers;
+            this.savedAtMs = savedAtMs;
+        }
+    }
+
+    private static void saveList(Context app, String raw, long nowMs) {
+        try {
+            File tmp = new File(app.getFilesDir(), SAVED_LIST_FILE + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(raw.getBytes(StandardCharsets.UTF_8));
+            }
+            File dest = new File(app.getFilesDir(), SAVED_LIST_FILE);
+            if (!tmp.renameTo(dest)) {
+                try (FileOutputStream out = new FileOutputStream(dest)) {
+                    out.write(raw.getBytes(StandardCharsets.UTF_8));
+                }
+                tmp.delete();
+            }
+            prefs(app).edit().putLong("list_saved_at", nowMs).apply();
+        } catch (Exception ignored) {
+            // Fallback persistence must never break a good fetch.
+        }
+    }
+
+    /**
+     * Last successfully fetched full list with its save time, or
+     * null if none was ever saved. In-memory copy wins when newer.
+     */
+    static SavedList savedList(Context context) {
+        Context app = context.getApplicationContext();
+        long savedAt = prefs(app).getLong("list_saved_at", 0);
+        if (cache != null && cacheAtMs >= savedAt && cacheAtMs > 0) {
+            return new SavedList(cache, cacheAtMs);
+        }
+        try {
+            File f = new File(app.getFilesDir(), SAVED_LIST_FILE);
+            if (!f.isFile() || savedAt <= 0) return null;
+            StringBuilder raw = new StringBuilder((int) Math.min(f.length(), 1 << 21));
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    new FileInputStream(f), StandardCharsets.UTF_8))) {
+                char[] buf = new char[8192];
+                int n;
+                while ((n = reader.read(buf)) != -1) raw.append(buf, 0, n);
+            }
+            List<Server> servers = parseList(raw.toString());
+            if (servers.isEmpty()) return null;
+            cache = servers;
+            cacheAtMs = savedAt;
+            return new SavedList(servers, savedAt);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Arabic age of a saved list: "قبل ٥ دقائق" style, plain digits. */
+    static String ageLabel(long savedAtMs, long nowMs) {
+        long mins = Math.max(0, (nowMs - savedAtMs) / 60_000);
+        if (mins < 1) return "قبل أقل من دقيقة";
+        if (mins == 1) return "قبل دقيقة";
+        if (mins == 2) return "قبل دقيقتين";
+        if (mins < 60) return "قبل " + mins + " دقيقة";
+        long hours = mins / 60;
+        if (hours == 1) return "قبل ساعة";
+        if (hours == 2) return "قبل ساعتين";
+        if (hours < 24) return "قبل " + hours + " ساعة";
+        long days = hours / 24;
+        if (days == 1) return "قبل يوم";
+        if (days == 2) return "قبل يومين";
+        return "قبل " + days + " يوم";
     }
 
     /** CSV: 15 columns, Message may contain commas, so split with limit 15. */

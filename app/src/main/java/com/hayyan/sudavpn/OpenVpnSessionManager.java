@@ -125,6 +125,8 @@ final class OpenVpnSessionManager {
     private boolean networkCallbackRegistered;
     /** Arabic name of the chosen country, for the failure message. */
     private String targetCountryLabel = "";
+    /** Extra failure-message line, e.g. saved-list age (v0.3.7). */
+    private String failureNote = "";
     /** Once-only attempt resolution: token + resolved flag. */
     private int attemptToken;
     private int attemptGeneration = -1;
@@ -225,6 +227,11 @@ final class OpenVpnSessionManager {
 
     void connect(List<Candidate> newCandidates, String countryLabel,
                  String listNote) {
+        connect(newCandidates, countryLabel, listNote, null);
+    }
+
+    void connect(List<Candidate> newCandidates, String countryLabel,
+                 String listNote, String failureNote) {
         if (newCandidates == null || newCandidates.isEmpty()) return;
         // Concurrent-start guard: a second connect while one is in
         // flight would start a second engine fighting the first.
@@ -232,6 +239,7 @@ final class OpenVpnSessionManager {
         cancelPending();
         generation++;
         targetCountryLabel = countryLabel != null ? countryLabel : "";
+        this.failureNote = failureNote != null ? failureNote : "";
         userStopped = false;
         wantConnected = true;
         reconnecting = false;
@@ -245,7 +253,7 @@ final class OpenVpnSessionManager {
         sawTimeout = false;
         sawEngineEnd = false;
         attemptLog = new StringBuilder();
-        attemptLog.append("SudaVPN ").append("0.3.6")
+        attemptLog.append("SudaVPN ").append("0.3.7")
                 .append(" — محاولة اتصال VPN Gate\n")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new Date()))
@@ -423,7 +431,8 @@ final class OpenVpnSessionManager {
         String arabic = "تعذّر الاتصال بسيرفرات " + country
                 + " بعد تجربة " + candidates.size()
                 + " سيرفراً من نفس الدولة. لم نبدّل الدولة تلقائياً. "
-                + "جرّب سيرفراً آخر من القائمة أو حدّثها ثم أعد المحاولة.";
+                + "جرّب سيرفراً آخر من القائمة أو حدّثها ثم أعد المحاولة."
+                + (failureNote.isEmpty() ? "" : " " + failureNote);
         log("النتيجة: فشل كل المحاولات");
         DiagnosticsStore.save(appContext, attemptLog.toString());
         attemptIndex = -1;

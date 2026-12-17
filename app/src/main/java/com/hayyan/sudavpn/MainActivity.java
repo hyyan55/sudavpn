@@ -509,16 +509,21 @@ public class MainActivity extends Activity {
      * Fresh server list at connect time (v0.3.5): volunteer servers
      * churn fast — the user's three US servers had left the list
      * within the hour, and connecting from the cached list kept
-     * trying dead ones. Always fetch fresh (bounded timeouts); only
-     * if the fetch fails do we fall back to the saved selected
-     * server alone.
+     * trying dead ones. Always fetch fresh first (v0.3.7: up to 3
+     * attempts on reset/timeout). Only when every attempt fails do
+     * we fall back — to the last saved full list (selected server
+     * first, then same-country alternatives up to 8, list age named
+     * in diagnostics and the failure message), never to one saved
+     * server alone while a saved list exists, and never to another
+     * country. Phone failure 2026-12-17 17:44: one reset fetch +
+     * dead saved Romania volunteer = total failure.
      */
     private void startOvpnNow() {
         pendingOvpnConnect = false;
         if (session.isConnected()) session.disconnect(false);
         preparingServers = true;
         refresh();
-        VpnGateClient.fetchFresh(new VpnGateClient.Callback() {
+        VpnGateClient.fetchFresh(this, new VpnGateClient.Callback() {
             @Override
             public void onServers(List<VpnGateClient.Server> servers) {
                 if (!preparingServers) return;
@@ -532,16 +537,40 @@ public class MainActivity extends Activity {
             public void onError(String message) {
                 if (!preparingServers) return;
                 preparingServers = false;
-                ovpn.connect(buildCandidates(null), countryLabel(),
-                        "تعذّر تحديث قائمة السيرفرات (" + message
-                                + ")؛ تجربة السيرفر المحفوظ وحده");
+                VpnGateClient.SavedList saved =
+                        VpnGateClient.savedList(MainActivity.this);
+                if (saved != null) {
+                    String age = VpnGateClient.ageLabel(
+                            saved.savedAtMs, System.currentTimeMillis());
+                    String note = "تعذّر تحديث قائمة السيرفرات بعد "
+                            + VpnGateClient.MAX_FETCH_ATTEMPTS
+                            + " محاولات (" + message
+                            + ")؛ استعمال قائمة محفوظة " + age + ": "
+                            + saved.servers.size() + " سيرفراً، منها "
+                            + sameCountryCount(saved.servers)
+                            + " من دولة الاختيار ("
+                            + VpnGateClient.selectedCode(MainActivity.this)
+                            + ")";
+                    ovpn.connect(buildCandidates(saved.servers),
+                            countryLabel(), note,
+                            "استُعملت قائمة محفوظة " + age
+                                    + " لأن تحديث القائمة تعذّر.");
+                } else {
+                    ovpn.connect(buildCandidates(null), countryLabel(),
+                            "تعذّر تحديث قائمة السيرفرات بعد "
+                                    + VpnGateClient.MAX_FETCH_ATTEMPTS
+                                    + " محاولات (" + message
+                                    + ") ولا توجد قائمة محفوظة؛ "
+                                    + "تجربة السيرفر المحفوظ وحده",
+                            "لا توجد قائمة محفوظة بعد؛ جُرّب السيرفر "
+                                    + "المحفوظ وحده.");
+                }
                 refresh();
             }
         });
     }
 
-    /** Diagnostics line: how fresh the list was and country supply. */
-    private String listNote(List<VpnGateClient.Server> servers) {
+    private int sameCountryCount(List<VpnGateClient.Server> servers) {
         String code = VpnGateClient.selectedCode(this);
         int same = 0;
         if (servers != null && code != null) {
@@ -549,9 +578,15 @@ public class MainActivity extends Activity {
                 if (code.equalsIgnoreCase(s.countryCode)) same++;
             }
         }
+        return same;
+    }
+
+    /** Diagnostics line: how fresh the list was and country supply. */
+    private String listNote(List<VpnGateClient.Server> servers) {
+        String code = VpnGateClient.selectedCode(this);
         return "قائمة سيرفرات محدّثة لحظة الاتصال: "
                 + (servers == null ? 0 : servers.size()) + " سيرفراً، منها "
-                + same + " من دولة الاختيار (" + code + ")";
+                + sameCountryCount(servers) + " من دولة الاختيار (" + code + ")";
     }
 
     /**

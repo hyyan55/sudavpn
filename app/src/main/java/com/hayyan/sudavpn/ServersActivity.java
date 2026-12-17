@@ -88,7 +88,7 @@ public class ServersActivity extends Activity {
         if (loading) return;
         loading = true;
         showLoading();
-        VpnGateClient.fetch(new VpnGateClient.Callback() {
+        VpnGateClient.fetch(this, new VpnGateClient.Callback() {
             @Override
             public void onServers(List<VpnGateClient.Server> servers) {
                 loading = false;
@@ -106,7 +106,24 @@ public class ServersActivity extends Activity {
             public void onError(String message) {
                 loading = false;
                 if (isFinishing()) return;
-                showError(message);
+                // v0.3.7: saved list instead of an empty screen.
+                VpnGateClient.SavedList saved =
+                        VpnGateClient.savedList(ServersActivity.this);
+                if (saved == null) {
+                    showError(message);
+                    return;
+                }
+                allServers = saved.servers;
+                stateContainer.removeAllViews();
+                Ui.space(stateContainer, ServersActivity.this, 12);
+                stateContainer.addView(Ui.text(ServersActivity.this,
+                        "قائمة محفوظة " + VpnGateClient.ageLabel(
+                                saved.savedAtMs, System.currentTimeMillis())
+                                + " (" + saved.servers.size()
+                                + " سيرفراً) — تعذّر التحديث الآن ("
+                                + message + ")، اضغط التحديث للمحاولة",
+                        13.5f, Ui.RED, true));
+                renderList();
             }
         });
     }
