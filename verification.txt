@@ -1,0 +1,79 @@
+SudaVPN v0.5.0 test build (debug-signed)
+size_bytes=45712842
+d18cbdeb5f7da14cdbcfabc51cb42612c3cede8c99f1740ae7bb2bb704884cb1  dist/SudaVPN-v0.5.0.apk
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: 002f5f460d76fc55333bc7f1fac7a09bd53f784e305b7c05ebc36ad33c5e3a24
+Signer #1 certificate SHA-1 digest: 2da204bb8ce7274454c5cbc72a2c6d049e890004
+Signer #1 certificate MD5 digest: 5164acee094394d2eaabbe0ee2d362d7
+package: name='com.hayyan.sudavpn' versionCode='16' versionName='0.5.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+minSdkVersion:'24'
+targetSdkVersion:'35'
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+uses-permission: name='com.hayyan.sudavpn.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+application-label:'SudaVPN'
+application-label-af:'SudaVPN'
+application-label-am:'SudaVPN'
+application-label-ar:'SudaVPN'
+application-label-as:'SudaVPN'
+application-label-az:'SudaVPN'
+application-label-be:'SudaVPN'
+application-label-bg:'SudaVPN'
+application-label-bn:'SudaVPN'
+application-label-bs:'SudaVPN'
+--- apk contents (icons/native/manifest) ---
+  9900104  1981-01-01 01:01   classes.dex
+   130780  1981-01-01 01:01   classes2.dex
+   212936  1981-01-01 01:01   classes3.dex
+      704  1981-01-01 01:01   classes4.dex
+  1722128  1981-01-01 01:01   classes5.dex
+     7112  1981-01-01 01:01   lib/arm64-v8a/libdatastore_shared_counter.so
+   355144  1981-01-01 01:01   lib/arm64-v8a/libhev-socks5-tunnel.so
+  7195280  1981-01-01 01:01   lib/arm64-v8a/libovpn3.so
+  9250288  1981-01-01 01:01   lib/arm64-v8a/libtor.so
+  3365264  1981-01-01 01:01   lib/arm64-v8a/libwg-go.so
+    29952  1981-01-01 01:01   lib/arm64-v8a/libwg-quick.so
+    81704  1981-01-01 01:01   lib/arm64-v8a/libwg.so
+     4416  1981-01-01 01:01   lib/armeabi-v7a/libdatastore_shared_counter.so
+   242880  1981-01-01 01:01   lib/armeabi-v7a/libhev-socks5-tunnel.so
+  4915624  1981-01-01 01:01   lib/armeabi-v7a/libovpn3.so
+  7582568  1981-01-01 01:01   lib/armeabi-v7a/libtor.so
+  3174788  1981-01-01 01:01   lib/armeabi-v7a/libwg-go.so
+    22736  1981-01-01 01:01   lib/armeabi-v7a/libwg-quick.so
+    47076  1981-01-01 01:01   lib/armeabi-v7a/libwg.so
+     5148  1981-01-01 01:01   lib/x86/libdatastore_shared_counter.so
+   376376  1981-01-01 01:01   lib/x86/libhev-socks5-tunnel.so
+  7027096  1981-01-01 01:01   lib/x86/libovpn3.so
+  8192572  1981-01-01 01:01   lib/x86/libtor.so
+  3197504  1981-01-01 01:01   lib/x86/libwg-go.so
+    31820  1981-01-01 01:01   lib/x86/libwg-quick.so
+    70896  1981-01-01 01:01   lib/x86/libwg.so
+     6224  1981-01-01 01:01   lib/x86_64/libdatastore_shared_counter.so
+   356312  1981-01-01 01:01   lib/x86_64/libhev-socks5-tunnel.so
+  8438464  1981-01-01 01:01   lib/x86_64/libovpn3.so
+  9534416  1981-01-01 01:01   lib/x86_64/libtor.so
+  3606928  1981-01-01 01:01   lib/x86_64/libwg-go.so
+    31504  1981-01-01 01:01   lib/x86_64/libwg-quick.so
+    93248  1981-01-01 01:01   lib/x86_64/libwg.so
+     9596  1981-01-01 01:01   AndroidManifest.xml
+      448  1981-01-01 01:01   res/mipmap-anydpi-v26/ic_launcher.xml
+      448  1981-01-01 01:01   res/mipmap-anydpi-v26/ic_launcher_round.xml
+     6639  1981-01-01 01:01   res/mipmap-hdpi-v4/ic_launcher.png
+    10680  1981-01-01 01:01   res/mipmap-hdpi-v4/ic_launcher_foreground.png
+     6639  1981-01-01 01:01   res/mipmap-hdpi-v4/ic_launcher_round.png
+     3739  1981-01-01 01:01   res/mipmap-mdpi-v4/ic_launcher.png
+     6087  1981-01-01 01:01   res/mipmap-mdpi-v4/ic_launcher_foreground.png
+     3739  1981-01-01 01:01   res/mipmap-mdpi-v4/ic_launcher_round.png
+     9781  1981-01-01 01:01   res/mipmap-xhdpi-v4/ic_launcher.png
+    15807  1981-01-01 01:01   res/mipmap-xhdpi-v4/ic_launcher_foreground.png
+     9781  1981-01-01 01:01   res/mipmap-xhdpi-v4/ic_launcher_round.png
+    16676  1981-01-01 01:01   res/mipmap-xxhdpi-v4/ic_launcher.png
+    26572  1981-01-01 01:01   res/mipmap-xxhdpi-v4/ic_launcher_foreground.png
+    16676  1981-01-01 01:01   res/mipmap-xxhdpi-v4/ic_launcher_round.png
+    23710  1981-01-01 01:01   res/mipmap-xxxhdpi-v4/ic_launcher.png
+    37326  1981-01-01 01:01   res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png
+    23710  1981-01-01 01:01   res/mipmap-xxxhdpi-v4/ic_launcher_round.png
