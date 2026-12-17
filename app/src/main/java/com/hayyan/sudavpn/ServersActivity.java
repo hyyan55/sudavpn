@@ -43,6 +43,10 @@ public class ServersActivity extends Activity {
                 "قائمة حية من مشروع VPN Gate الأكاديمي (جامعة تسوكوبا، اليابان). "
                         + "السيرفرات يديرها متطوعون حول العالم، والاستخدام مجاني بدون حد بيانات من SudaVPN.",
                 14, Ui.MUTED, false));
+        Ui.space(root, this, 6);
+        root.addView(Ui.text(this,
+                "الدولة حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين.",
+                13.5f, Ui.RED, true));
 
         Ui.space(root, this, 16);
         LinearLayout searchRow = Ui.row(this);
@@ -215,6 +219,7 @@ public class ServersActivity extends Activity {
                         + "تشمل عنوان IP الحقيقي والوجهات، وكل سيرفر متطوع يحتفظ بسجلات حزم لأسبوعين.\n"
                         + "• لا نعدك بالخصوصية على هذه السيرفرات، فهي لتغيير IP وتجاوز الحجب فقط.\n"
                         + "• السرعة والاستمرار غير مضمونين، وقد يختفي أي سيرفر في أي وقت.\n"
+                        + "• دولة السيرفر حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين؛ بعد الاتصال يفحص التطبيق دولة المخرج بطلب خفيف لخدمة فحص IP (ترى عنوان مخرج النفق فقط، دون أي بيانات عنك) ويعرضها في الرئيسية.\n"
                         + "• المصدر: قائمة VPN Gate العامة من جامعة تسوكوبا، اليابان.")
                 .setPositiveButton("فهمت وأوافق", (d, w) -> {
                     VpnGateClient.setDisclosureAccepted(this, true);

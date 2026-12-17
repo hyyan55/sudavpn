@@ -137,6 +137,11 @@ final class OpenVpnSessionManager {
     private Runnable failoverRunnable;
     private Runnable reconnectRunnable;
     private Runnable ensureRunnable;
+    private Runnable exitCheckRunnable;
+    /** Actual exit country (v0.3.6), checked once per winning server. */
+    private ExitCountryChecker.Result exitResult;
+    private String exitCheckedKey;
+    private String exitCheckInFlightKey;
 
     private List<Candidate> candidates = new ArrayList<>();
     private int attemptIndex = -1;
@@ -170,6 +175,26 @@ final class OpenVpnSessionManager {
 
     boolean isDropped() {
         return dropped;
+    }
+
+    /** Exit country code while connected, or null if unchecked. */
+    String exitCountryCode() {
+        return isConnected() && exitResult != null
+                ? exitResult.countryCode : null;
+    }
+
+    ExitCountryChecker.Result exitResult() {
+        return isConnected() ? exitResult : null;
+    }
+
+    /** True when exit country differs from the server country. */
+    boolean exitMismatch() {
+        if (!isConnected() || exitResult == null
+                || winnerIndex < 0 || winnerIndex >= candidates.size()) {
+            return false;
+        }
+        return ExitCountryChecker.isMismatch(
+                candidates.get(winnerIndex).countryCode, exitResult);
     }
 
     boolean isActive() {
@@ -220,7 +245,7 @@ final class OpenVpnSessionManager {
         sawTimeout = false;
         sawEngineEnd = false;
         attemptLog = new StringBuilder();
-        attemptLog.append("SudaVPN ").append("0.3.5")
+        attemptLog.append("SudaVPN ").append("0.3.6")
                 .append(" — محاولة اتصال VPN Gate\n")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new Date()))
@@ -338,8 +363,12 @@ final class OpenVpnSessionManager {
         if (failoverRunnable != null) main.removeCallbacks(failoverRunnable);
         if (reconnectRunnable != null) main.removeCallbacks(reconnectRunnable);
         if (ensureRunnable != null) main.removeCallbacks(ensureRunnable);
+        if (exitCheckRunnable != null) {
+            main.removeCallbacks(exitCheckRunnable);
+        }
         timeoutRunnable = silentRunnable = failoverRunnable
-                = reconnectRunnable = ensureRunnable = null;
+                = reconnectRunnable = ensureRunnable
+                = exitCheckRunnable = null;
     }
 
     /**
@@ -540,6 +569,7 @@ final class OpenVpnSessionManager {
                         + candidates.get(attemptIndex).label);
                 DiagnosticsStore.save(appContext, attemptLog.toString());
                 Candidate winner = candidates.get(attemptIndex);
+                maybeCheckExitCountry(winner);
                 if (winner.server != null
                         && winner.countryCode != null
                         && winner.countryCode.equalsIgnoreCase(
@@ -571,6 +601,53 @@ final class OpenVpnSessionManager {
             default:
                 break;
         }
+    }
+
+    /**
+     * Check the actual exit country through the tunnel, once per
+     * winning server (v0.3.6): VPN Gate classifies by operator, so
+     * a "Romania" volunteer's IP block may exit in Tokyo. Reconnect
+     * to the same server reuses the result; a different winner is
+     * checked again. Silent on failure.
+     */
+    private void maybeCheckExitCountry(Candidate winner) {
+        String key = (winner.server != null
+                ? winner.server.host : winner.label)
+                + "|" + winner.countryCode;
+        if (key.equals(exitCheckedKey)
+                || key.equals(exitCheckInFlightKey)) {
+            return;
+        }
+        exitCheckInFlightKey = key;
+        // Let routes settle so the request really exits the tunnel.
+        exitCheckRunnable = () -> ExitCountryChecker.checkAsync(result ->
+                main.post(() -> {
+                    if (!key.equals(exitCheckInFlightKey)) return;
+                    exitCheckInFlightKey = null;
+                    exitCheckedKey = key;
+                    if (result == null) {
+                        log("فحص المخرج الفعلي: تعذّر الفحص"
+                                + " (لا يؤثر على الاتصال)");
+                        DiagnosticsStore.save(appContext,
+                                attemptLog.toString());
+                        return;
+                    }
+                    exitResult = result;
+                    boolean mismatch = ExitCountryChecker.isMismatch(
+                            winner.countryCode, result);
+                    log("فحص المخرج الفعلي: " + result.countryCode
+                            + " " + ExitCountryChecker.arabicName(
+                                    result.countryCode, result.countryName)
+                            + (result.ip.isEmpty()
+                                    ? "" : " (IP " + result.ip + ")")
+                            + (mismatch
+                                    ? " — يختلف عن دولة السيرفر ("
+                                            + winner.countryCode + ")"
+                                    : " — مطابق لدولة السيرفر"));
+                    DiagnosticsStore.save(appContext, attemptLog.toString());
+                    notifyListener();
+                }));
+        main.postDelayed(exitCheckRunnable, 1_500);
     }
 
     /** Unexpected drop while the user still wants the tunnel up. */

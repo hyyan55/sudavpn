@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
     private boolean preparingServers;
     private TextView statusText;
     private TextView statusSubText;
+    private LinearLayout exitRow;
+    private String shownExitCode;
     private FrameLayout powerButton;
     private ImageView powerIcon;
     private TextView powerLabel;
@@ -110,6 +112,13 @@ public class MainActivity extends Activity {
         statusSubText.setSingleLine(true);
         statusSubText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         root.addView(statusSubText);
+        // Actual exit country (v0.3.6): VPN Gate classifies servers
+        // by operator, so the exit IP may sit in another country
+        // (Romania server, Tokyo exit — user report 2026-12-17).
+        exitRow = Ui.row(this);
+        exitRow.setGravity(Gravity.CENTER);
+        exitRow.setVisibility(View.GONE);
+        root.addView(exitRow);
 
         // Power button: the hero of the screen, compact enough that the
         // whole home fits one phone screen without scrolling.
@@ -289,6 +298,27 @@ public class MainActivity extends Activity {
                         : (ConfigStore.hasConfig(this)
                                 ? "جاهز للاتصال بإعدادك الخاص"
                                 : "استورد إعدادك الخاص أولاً"));
+        ExitCountryChecker.Result exit = ovpn.exitResult();
+        if (exit != null) {
+            if (!exit.countryCode.equals(shownExitCode)) {
+                shownExitCode = exit.countryCode;
+                exitRow.removeAllViews();
+                exitRow.addView(FlagLoader.flagView(
+                        this, exit.countryCode, 36));
+                Ui.spaceH(exitRow, this, 8);
+                exitRow.addView(Ui.text(this,
+                        ExitCountryChecker.displayLine(exit)
+                                + (ovpn.exitMismatch()
+                                        ? " — دولة المخرج تختلف عن دولة السيرفر"
+                                        : ""),
+                        13, ovpn.exitMismatch() ? Ui.RED : Ui.GREEN,
+                        true));
+            }
+            exitRow.setVisibility(View.VISIBLE);
+        } else {
+            shownExitCode = null;
+            exitRow.setVisibility(View.GONE);
+        }
         powerLabel.setText(connecting ? "اضغط للإلغاء"
                 : connected ? "اضغط لقطع الاتصال" : "اضغط للاتصال");
 
@@ -386,7 +416,8 @@ public class MainActivity extends Activity {
                                 + "• مشروع VPN Gate يحتفظ بسجلات اتصال لثلاثة أشهر فأكثر، "
                                 + "تشمل عنوان IP الحقيقي والوجهات، وكل سيرفر متطوع يحتفظ بسجلات حزم لأسبوعين.\n"
                                 + "• لا نعدك بالخصوصية على هذه السيرفرات، فهي لتغيير IP وتجاوز الحجب فقط.\n"
-                                + "• السرعة والاستمرار غير مضمونين، وقد يجرّب التطبيق سيرفرات بديلة من نفس الدولة فقط عند فشل المختار، ولن يبدّل الدولة دون علمك.")
+                                + "• السرعة والاستمرار غير مضمونين، وقد يجرّب التطبيق سيرفرات بديلة من نفس الدولة فقط عند فشل المختار، ولن يبدّل الدولة دون علمك.\n"
+                                + "• دولة السيرفر حسب تصنيف VPN Gate، وقد يختلف مخرج IP الفعلي عند بعض المتطوعين؛ بعد الاتصال يفحص التطبيق دولة المخرج بطلب خفيف لخدمة فحص IP (ترى عنوان مخرج النفق فقط، دون أي بيانات عنك) ويعرضها في الرئيسية.")
                         .setPositiveButton("فهمت وأوافق", (d, w) -> {
                             VpnGateClient.setDisclosureAccepted(this, true);
                             connectVpnGate();
@@ -626,7 +657,7 @@ public class MainActivity extends Activity {
             case "AE": return "الإمارات";
             case "SA": return "السعودية";
             case "EG": return "مصر";
-            default: return country != null ? country : code;
+            default: return ExitCountryChecker.arabicName(code, country);
         }
     }
 
