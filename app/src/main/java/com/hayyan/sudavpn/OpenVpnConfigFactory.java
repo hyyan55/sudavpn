@@ -51,7 +51,35 @@ import java.util.regex.Pattern;
 final class OpenVpnConfigFactory {
     private OpenVpnConfigFactory() {}
 
+    /**
+     * Cipher profiles tried per server (v0.3.5, US failures on the
+     * user's phone 2026-12-17: one server ended the engine after 1s
+     * of handshake, two never answered). Profile 0 prefers
+     * AES-128-GCM — the AEAD closest to the AES-128-CBC every VPN
+     * Gate config ships, and the most widely supported by SoftEther
+     * builds; profile 1 is the v0.3.1-v0.3.4 CHACHA20-POLY1305-first
+     * order that connected to Japan. A handshake failure retries the
+     * same server once with the other profile before failover.
+     */
+    static final int PROFILE_AES_GCM = 0;
+    static final int PROFILE_CHACHA = 1;
+
+    static String profileCipher(int profile) {
+        return profile == PROFILE_CHACHA
+                ? "CHACHA20-POLY1305" : "AES-128-GCM";
+    }
+
+    static String profileDataCiphers(int profile) {
+        return profile == PROFILE_CHACHA
+                ? "CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM"
+                : "AES-128-GCM:AES-256-GCM:CHACHA20-POLY1305";
+    }
+
     static OpenVPNConfig fromOvpnText(String name, String ovpn) {
+        return fromOvpnText(name, ovpn, PROFILE_AES_GCM);
+    }
+
+    static OpenVPNConfig fromOvpnText(String name, String ovpn, int profile) {
         if (ovpn == null || ovpn.trim().isEmpty()) {
             throw new IllegalArgumentException("إعداد السيرفر فارغ");
         }
@@ -104,12 +132,16 @@ final class OpenVpnConfigFactory {
         // (OpenVPNService: conf.configuration ?: conf.buildConfig()),
         // so the normalized text is what the core actually runs.
         return new OpenVPNConfig(
-                name, host, port, type, "CHACHA20-POLY1305", auth,
-                ca, key, cert, tlsCrypt, normalize(ovpn));
+                name, host, port, type, profileCipher(profile), auth,
+                ca, key, cert, tlsCrypt, normalize(ovpn, profile));
     }
 
     /** Pure text transform; unit-testable off-device. */
     static String normalize(String ovpn) {
+        return normalize(ovpn, PROFILE_AES_GCM);
+    }
+
+    static String normalize(String ovpn, int profile) {
         StringBuilder out = new StringBuilder();
         boolean inBlock = false;
         boolean skipBlock = false;
@@ -138,8 +170,9 @@ final class OpenVpnConfigFactory {
             out.append(raw).append('\n');
         }
         out.append("verb 4\n");
-        out.append("cipher CHACHA20-POLY1305\n");
-        out.append("data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM\n");
+        out.append("cipher ").append(profileCipher(profile)).append("\n");
+        out.append("data-ciphers ")
+                .append(profileDataCiphers(profile)).append("\n");
         out.append("connect-retry 2 30\n");
         out.append("resolv-retry 30\n");
         out.append("ping 10\n");

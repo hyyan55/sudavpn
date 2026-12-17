@@ -475,28 +475,25 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Selected server first, then alternatives from the live list:
-     * same country first (best score), then the best overall. The list
-     * fetch is the only wait; if it fails we still try the selected
+     * Fresh server list at connect time (v0.3.5): volunteer servers
+     * churn fast — the user's three US servers had left the list
+     * within the hour, and connecting from the cached list kept
+     * trying dead ones. Always fetch fresh (bounded timeouts); only
+     * if the fetch fails do we fall back to the saved selected
      * server alone.
      */
     private void startOvpnNow() {
         pendingOvpnConnect = false;
         if (session.isConnected()) session.disconnect(false);
-        List<VpnGateClient.Server> cached = VpnGateClient.cached();
-        if (cached != null && !cached.isEmpty()) {
-            ovpn.connect(buildCandidates(cached), countryLabel());
-            refresh();
-            return;
-        }
         preparingServers = true;
         refresh();
-        VpnGateClient.fetch(new VpnGateClient.Callback() {
+        VpnGateClient.fetchFresh(new VpnGateClient.Callback() {
             @Override
             public void onServers(List<VpnGateClient.Server> servers) {
                 if (!preparingServers) return;
                 preparingServers = false;
-                ovpn.connect(buildCandidates(servers), countryLabel());
+                ovpn.connect(buildCandidates(servers), countryLabel(),
+                        listNote(servers));
                 refresh();
             }
 
@@ -504,51 +501,77 @@ public class MainActivity extends Activity {
             public void onError(String message) {
                 if (!preparingServers) return;
                 preparingServers = false;
-                ovpn.connect(buildCandidates(null), countryLabel());
+                ovpn.connect(buildCandidates(null), countryLabel(),
+                        "تعذّر تحديث قائمة السيرفرات (" + message
+                                + ")؛ تجربة السيرفر المحفوظ وحده");
                 refresh();
             }
         });
     }
 
+    /** Diagnostics line: how fresh the list was and country supply. */
+    private String listNote(List<VpnGateClient.Server> servers) {
+        String code = VpnGateClient.selectedCode(this);
+        int same = 0;
+        if (servers != null && code != null) {
+            for (VpnGateClient.Server s : servers) {
+                if (code.equalsIgnoreCase(s.countryCode)) same++;
+            }
+        }
+        return "قائمة سيرفرات محدّثة لحظة الاتصال: "
+                + (servers == null ? 0 : servers.size()) + " سيرفراً، منها "
+                + same + " من دولة الاختيار (" + code + ")";
+    }
+
     /**
-     * Selected server first, then alternatives from the SAME country
-     * only — never a silent country switch (user report 2026-12-17:
-     * chose the United States, got Japan). Up to 8 attempts total,
-     * 443/tcp first among alternatives, then score, then ping.
-     * If the live list is unavailable, only the selected server is
-     * tried; failure then names the chosen country.
+     * Candidates from the FRESH list, SAME country only — never a
+     * silent country switch (user report 2026-12-17: chose the
+     * United States, got Japan). The selected host goes first when
+     * it is still in the fresh list (with its fresh config, not the
+     * saved copy); then every other same-country server in the list
+     * is eligible, ordered 443/tcp, then UDP, then other TCP, by
+     * score/ping — up to 8 attempts total. When the fresh list has
+     * no server from the chosen country (or the fetch failed), only
+     * the saved selected server is tried; failure then names the
+     * chosen country.
      */
     private List<OpenVpnSessionManager.Candidate> buildCandidates(
             List<VpnGateClient.Server> servers) {
         List<OpenVpnSessionManager.Candidate> candidates = new ArrayList<>();
         String selectedHost = VpnGateClient.selectedHost(this);
         String selectedCode = VpnGateClient.selectedCode(this);
+        if (servers != null && selectedCode != null) {
+            List<ServerSelection.Entry> pool = new ArrayList<>();
+            for (int i = 0; i < servers.size(); i++) {
+                VpnGateClient.Server srv = servers.get(i);
+                if (!selectedCode.equalsIgnoreCase(srv.countryCode)) continue;
+                String config = VpnGateClient.configText(srv);
+                if (config == null) continue;
+                if (srv.host.equals(selectedHost)) {
+                    candidates.add(new OpenVpnSessionManager.Candidate(
+                            VpnGateClient.label(srv), config, srv,
+                            selectedCode));
+                    continue;
+                }
+                int[] portProto = remotePortProto(config);
+                pool.add(new ServerSelection.Entry(srv.host, srv.countryCode,
+                        srv.score, srv.pingMs, portProto[0],
+                        portProto[1] == 1 ? "udp" : "tcp", i));
+            }
+            for (ServerSelection.Entry e : ServerSelection.alternatives(
+                    selectedCode, selectedHost, pool,
+                    MAX_ATTEMPTS - candidates.size())) {
+                VpnGateClient.Server srv = servers.get(e.index);
+                String config = VpnGateClient.configText(srv);
+                if (config == null) continue;
+                candidates.add(new OpenVpnSessionManager.Candidate(
+                        VpnGateClient.label(srv), config, srv, selectedCode));
+            }
+            if (!candidates.isEmpty()) return candidates;
+        }
         candidates.add(new OpenVpnSessionManager.Candidate(
                 VpnGateClient.selectedLabel(this),
                 VpnGateClient.selectedConfigText(this), null, selectedCode));
-        if (servers == null || selectedCode == null) return candidates;
-        // Pool: best-scored same-country servers (list is score-sorted),
-        // decoding only their remote port/proto for the 443 preference.
-        List<ServerSelection.Entry> pool = new ArrayList<>();
-        for (int i = 0; i < servers.size() && pool.size() < 40; i++) {
-            VpnGateClient.Server srv = servers.get(i);
-            if (!selectedCode.equalsIgnoreCase(srv.countryCode)) continue;
-            if (srv.host.equals(selectedHost)) continue;
-            String config = VpnGateClient.configText(srv);
-            if (config == null) continue;
-            int[] portProto = remotePortProto(config);
-            pool.add(new ServerSelection.Entry(srv.host, srv.countryCode,
-                    srv.score, srv.pingMs, portProto[0],
-                    portProto[1] == 1 ? "udp" : "tcp", i));
-        }
-        for (ServerSelection.Entry e : ServerSelection.alternatives(
-                selectedCode, selectedHost, pool, MAX_ATTEMPTS - 1)) {
-            VpnGateClient.Server srv = servers.get(e.index);
-            String config = VpnGateClient.configText(srv);
-            if (config == null) continue;
-            candidates.add(new OpenVpnSessionManager.Candidate(
-                    VpnGateClient.label(srv), config, srv, selectedCode));
-        }
         return candidates;
     }
 

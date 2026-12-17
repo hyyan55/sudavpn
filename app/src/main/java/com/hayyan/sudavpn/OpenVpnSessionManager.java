@@ -92,9 +92,10 @@ final class OpenVpnSessionManager {
         }
     }
 
-    private static final long ATTEMPT_TIMEOUT_MS = 20_000;
+    /** v0.3.5: 12s handshake cap — dead volunteers must not cost 20s. */
+    private static final long ATTEMPT_TIMEOUT_MS = 12_000;
     /** A silent attempt (handshake never started) fails faster. */
-    private static final long SILENT_TIMEOUT_MS = 12_000;
+    private static final long SILENT_TIMEOUT_MS = 8_000;
     private static final long FAILOVER_DELAY_MS = 900;
     /** The binder reports a hardcoded initial DISCONNECTED on attach. */
     private static final long INITIAL_STATE_GRACE_MS = 2_500;
@@ -127,6 +128,8 @@ final class OpenVpnSessionManager {
     /** Once-only attempt resolution: token + resolved flag. */
     private int attemptToken;
     private int attemptGeneration = -1;
+    /** Cipher profile of the live attempt (see OpenVpnConfigFactory). */
+    private int attemptProfile;
     private boolean attemptResolved;
     private boolean connectedHandled;
     private Runnable timeoutRunnable;
@@ -192,6 +195,11 @@ final class OpenVpnSessionManager {
     }
 
     void connect(List<Candidate> newCandidates, String countryLabel) {
+        connect(newCandidates, countryLabel, null);
+    }
+
+    void connect(List<Candidate> newCandidates, String countryLabel,
+                 String listNote) {
         if (newCandidates == null || newCandidates.isEmpty()) return;
         // Concurrent-start guard: a second connect while one is in
         // flight would start a second engine fighting the first.
@@ -212,14 +220,17 @@ final class OpenVpnSessionManager {
         sawTimeout = false;
         sawEngineEnd = false;
         attemptLog = new StringBuilder();
-        attemptLog.append("SudaVPN ").append("0.3.4")
+        attemptLog.append("SudaVPN ").append("0.3.5")
                 .append(" — محاولة اتصال VPN Gate\n")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new Date()))
                 .append("\n");
+        if (listNote != null && !listNote.isEmpty()) {
+            attemptLog.append(listNote).append("\n");
+        }
         state = ConnectionState.CONNECTING;
         notifyListener();
-        startAttempt(0, generation);
+        startAttempt(0, generation, OpenVpnConfigFactory.PROFILE_AES_GCM);
     }
 
     void disconnect() {
@@ -238,12 +249,13 @@ final class OpenVpnSessionManager {
         notifyListener();
     }
 
-    private void startAttempt(int index, int gen) {
+    private void startAttempt(int index, int gen, int profile) {
         if (gen != generation || userStopped) return;
         if (index < 0 || index >= candidates.size()) return;
         // One live attempt at a time: a duplicate schedule for the
         // same index/generation must not start a second engine.
-        if (attemptIndex == index && !attemptResolved
+        if (attemptIndex == index && attemptProfile == profile
+                && !attemptResolved
                 && state == ConnectionState.CONNECTING && attemptToken > 0
                 && System.currentTimeMillis() - attemptStartMs < ATTEMPT_TIMEOUT_MS
                 && attemptGeneration == gen) {
@@ -251,6 +263,7 @@ final class OpenVpnSessionManager {
         }
         attemptGeneration = gen;
         attemptIndex = index;
+        attemptProfile = profile;
         attemptResolved = false;
         connectedHandled = false;
         int token = ++attemptToken;
@@ -258,20 +271,27 @@ final class OpenVpnSessionManager {
         attemptStartMs = System.currentTimeMillis();
         Candidate candidate = candidates.get(index);
         log("محاولة " + (index + 1) + "/" + candidates.size()
-                + ": " + candidate.label);
+                + ": " + candidate.label
+                + (profile == OpenVpnConfigFactory.PROFILE_CHACHA
+                        ? " (ملف تشفير بديل)" : ""));
         notifyListener();
 
         OpenVPNConfig config;
         try {
             config = OpenVpnConfigFactory.fromOvpnText(
-                    candidate.label, candidate.configText);
+                    candidate.label, candidate.configText, profile);
         } catch (Exception e) {
-            failAttempt(gen, token, "إعداد غير صالح: " + e.getMessage());
+            failAttempt(gen, token, "إعداد غير صالح: " + e.getMessage(),
+                    false);
             return;
         }
         log("  remote=" + config.getHost() + ":" + config.getPort()
-                + "/" + config.getType() + " cipher=CHACHA20-POLY1305"
-                + " (AEAD) auth=" + config.getAuth());
+                + "/" + config.getType()
+                + " cipher=" + OpenVpnConfigFactory.profileCipher(profile)
+                + " (AEAD، ملف " + (profile + 1) + "/2)"
+                + " data-ciphers="
+                + OpenVpnConfigFactory.profileDataCiphers(profile)
+                + " auth=" + config.getAuth());
         log("  routing=redirect-gateway def1 (كل الحركة عبر النفق)"
                 + " dns=1.1.1.1,8.8.8.8");
         state = ConnectionState.CONNECTING;
@@ -288,8 +308,10 @@ final class OpenVpnSessionManager {
                     && !attemptResolved && isConnecting()
                     && !sawConnecting && !waitingForNetwork) {
                 sawTimeout = true;
+                // Silent = unreachable/filtered; a cipher retry
+                // cannot help, go straight to the next server.
                 failAttempt(gen, token, "مهلة " + (SILENT_TIMEOUT_MS / 1000)
-                        + " ثانية دون أي استجابة من السيرفر");
+                        + " ثانية دون أي استجابة من السيرفر", false);
             }
         };
         main.postDelayed(silentRunnable, SILENT_TIMEOUT_MS);
@@ -298,9 +320,13 @@ final class OpenVpnSessionManager {
                     && !attemptResolved && isConnecting()
                     && !waitingForNetwork) {
                 sawTimeout = true;
-                failAttempt(gen, token, "مهلة 20 ثانية دون اتصال"
-                        + (sawConnecting ? " (بدأت المصافحة ولم تكتمل)"
-                                         : " (لم يبدأ المحرك أو لم يستجب السيرفر)"));
+                failAttempt(gen, token,
+                        "مهلة " + (ATTEMPT_TIMEOUT_MS / 1000)
+                                + " ثانية دون اتصال"
+                                + (sawConnecting
+                                        ? " (بدأت المصافحة ولم تكتمل)"
+                                        : " (لم يبدأ المحرك أو لم يستجب السيرفر)"),
+                        sawConnecting);
             }
         };
         main.postDelayed(timeoutRunnable, ATTEMPT_TIMEOUT_MS);
@@ -316,7 +342,14 @@ final class OpenVpnSessionManager {
                 = reconnectRunnable = ensureRunnable = null;
     }
 
-    private void failAttempt(int gen, int token, String reason) {
+    /**
+     * @param handshakeFailed true when the engine started the
+     *        handshake but it did not complete — the one failure a
+     *        cipher-profile retry on the same server can fix
+     *        (v0.3.5). Silent/unreachable failures skip the retry.
+     */
+    private void failAttempt(int gen, int token, String reason,
+                             boolean handshakeFailed) {
         // Exactly once per attempt: DISCONNECTED+IDLE, or the timeout
         // racing the engine end, must not schedule two next attempts.
         if (gen != generation || userStopped) return;
@@ -326,10 +359,21 @@ final class OpenVpnSessionManager {
         long secs = (System.currentTimeMillis() - attemptStartMs) / 1000;
         log("  فشلت بعد " + secs + " ث: " + reason);
         OpenVPNService.Companion.stopService(appContext);
-        if (attemptIndex + 1 < candidates.size()) {
+        if (handshakeFailed
+                && attemptProfile == OpenVpnConfigFactory.PROFILE_AES_GCM) {
+            // Same server, alternate cipher profile, once.
+            int same = attemptIndex;
+            log("  إعادة المحاولة على نفس السيرفر بملف التشفير البديل"
+                    + " (CHACHA20-POLY1305 أولاً)");
+            notifyListener();
+            failoverRunnable = () -> startAttempt(same, gen,
+                    OpenVpnConfigFactory.PROFILE_CHACHA);
+            main.postDelayed(failoverRunnable, FAILOVER_DELAY_MS);
+        } else if (attemptIndex + 1 < candidates.size()) {
             int next = attemptIndex + 1;
             notifyListener();
-            failoverRunnable = () -> startAttempt(next, gen);
+            failoverRunnable = () -> startAttempt(next, gen,
+                    OpenVpnConfigFactory.PROFILE_AES_GCM);
             main.postDelayed(failoverRunnable, FAILOVER_DELAY_MS);
         } else if (reconnecting && wantConnected && !userStopped
                 && reconnectRound < MAX_RECONNECT_ROUNDS) {
@@ -516,12 +560,13 @@ final class OpenVpnSessionManager {
                         "أنهى المحرك المحاولة (حالة " + newState + ")"
                                 + (sawConnecting
                                         ? " أثناء/بعد المصافحة"
-                                        : " قبل بدء المصافحة"));
+                                        : " قبل بدء المصافحة"),
+                        sawConnecting);
                 break;
             case PERMISSION_NOT_GRANTED:
                 sawEngineEnd = true;
                 failAttempt(generation, attemptToken,
-                        "موافقة نظام VPN غير ممنوحة");
+                        "موافقة نظام VPN غير ممنوحة", false);
                 break;
             default:
                 break;
@@ -589,7 +634,8 @@ final class OpenVpnSessionManager {
                     && !waitingForNetwork) {
                 attemptIndex = -1;
                 attemptResolved = true;
-                startAttempt(start, gen);
+                startAttempt(start, gen,
+                        OpenVpnConfigFactory.PROFILE_AES_GCM);
             }
         };
         main.postDelayed(reconnectRunnable, delay);

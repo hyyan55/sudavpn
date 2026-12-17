@@ -62,9 +62,23 @@ final class VpnGateClient {
     }
 
     static void fetch(Callback callback) {
+        fetch(callback, 20_000, 60_000);
+    }
+
+    /**
+     * Fresh list at connect time (v0.3.5): volunteer servers churn
+     * fast — the user's three US servers had left the list within
+     * the hour — so connecting from a cached list tries dead
+     * servers. Shorter timeouts bound the wait before the tap.
+     */
+    static void fetchFresh(Callback callback) {
+        fetch(callback, 8_000, 15_000);
+    }
+
+    private static void fetch(Callback callback, int connectMs, int readMs) {
         EXECUTOR.execute(() -> {
             try {
-                List<Server> servers = fetchBlocking();
+                List<Server> servers = fetchBlocking(connectMs, readMs);
                 cache = servers;
                 MAIN.post(() -> callback.onServers(servers));
             } catch (Exception e) {
@@ -74,11 +88,12 @@ final class VpnGateClient {
         });
     }
 
-    private static List<Server> fetchBlocking() throws Exception {
+    private static List<Server> fetchBlocking(int connectMs, int readMs)
+            throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(LIST_URL).openConnection();
-        conn.setConnectTimeout(20_000);
-        conn.setReadTimeout(60_000);
-        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.1 (Android; VPN Gate client)");
+        conn.setConnectTimeout(connectMs);
+        conn.setReadTimeout(readMs);
+        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.5 (Android; VPN Gate client)");
         conn.setRequestProperty("Accept", "text/csv, text/plain");
         int code = conn.getResponseCode();
         if (code != 200) throw new Exception("رد الخادم برمز " + code);
