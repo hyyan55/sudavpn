@@ -21,9 +21,9 @@ import java.util.Locale;
 
 /**
  * Free servers from VPN Gate's public list (volunteer relays).
- * Fetch, parse, search and selection are real. The OpenVPN engine is not
- * bundled yet (licensing decision pending), so connecting is honestly
- * disabled instead of faked — see SPEC.md.
+ * Fetch, parse, search and selection are real; connecting happens on
+ * the home screen through the bundled OpenVPN engine with automatic
+ * failover to alternative servers — see SPEC.md.
  */
 public class ServersActivity extends Activity {
     private LinearLayout listContainer;
@@ -171,7 +171,7 @@ public class ServersActivity extends Activity {
         row.setBackground(Ui.ripple(this, Color.TRANSPARENT, 12));
         row.setOnClickListener(v -> onServerTapped(s));
 
-        row.addView(FlagLoader.flagView(this, s.countryCode, 46));
+        row.addView(FlagLoader.flagView(this, s.countryCode, 48));
         Ui.spaceH(row, this, 12);
 
         LinearLayout texts = Ui.column(this);

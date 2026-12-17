@@ -5,10 +5,12 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.VpnService;
 import android.os.Bundle;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,14 +24,20 @@ import android.widget.Toast;
 
 import com.wireguard.config.Config;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class MainActivity extends Activity {
     private static final int REQ_VPN_PERMISSION = 1001;
     private static final int REQ_DISCLOSURE = 1002;
     private static final int REQ_AD = 1003;
+    /** Selected server + up to 4 automatic alternatives. */
+    private static final int MAX_ATTEMPTS = 5;
 
     private VpnSessionManager session;
     private OpenVpnSessionManager ovpn;
     private boolean pendingOvpnConnect;
+    private boolean preparingServers;
     private TextView statusText;
     private TextView statusSubText;
     private FrameLayout powerButton;
@@ -63,10 +71,16 @@ public class MainActivity extends Activity {
         session.setListener(this::refresh);
         ovpn.setListener(new OpenVpnSessionManager.Listener() {
             @Override public void onStateChanged() { refresh(); }
-            @Override public void onFailure(String reason) {
+            @Override public void onFailure(String reason, String technical) {
+                SpannableString message = new SpannableString(
+                        reason + "\n\n" + technical
+                                + "\nالتفاصيل محفوظة أيضاً في الإعدادات ← تشخيص آخر اتصال.");
+                message.setSpan(new RelativeSizeSpan(0.78f),
+                        reason.length(), message.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("تعذّر الاتصال")
-                        .setMessage(reason)
+                        .setMessage(message)
                         .setPositiveButton("حسناً", null)
                         .show();
                 refresh();
@@ -85,31 +99,34 @@ public class MainActivity extends Activity {
     private void buildUi() {
         LinearLayout root = Ui.column(this);
 
-        Ui.space(root, this, 16);
-        statusText = Ui.centered(this, "غير متصل", 28, Ui.INK, true);
+        Ui.space(root, this, 6);
+        statusText = Ui.centered(this, "غير متصل", 27, Ui.INK, true);
         root.addView(statusText);
-        Ui.space(root, this, 4);
-        statusSubText = Ui.centered(this, "اتصالك غير محمي الآن", 14, Ui.MUTED, false);
+        Ui.space(root, this, 2);
+        statusSubText = Ui.centered(this, "اتصالك غير محمي الآن", 13.5f, Ui.MUTED, false);
+        statusSubText.setSingleLine(true);
+        statusSubText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         root.addView(statusSubText);
 
-        // Power button: the hero of the screen.
-        Ui.space(root, this, 32);
+        // Power button: the hero of the screen, compact enough that the
+        // whole home fits one phone screen without scrolling.
+        Ui.space(root, this, 18);
         powerButton = new FrameLayout(this);
-        int size = Ui.dp(this, 176);
+        int size = Ui.dp(this, 140);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(size, size);
         bp.gravity = Gravity.CENTER_HORIZONTAL;
         powerButton.setLayoutParams(bp);
         powerIcon = new ImageView(this);
         powerIcon.setImageResource(R.drawable.ic_power);
-        int iconSize = Ui.dp(this, 64);
+        int iconSize = Ui.dp(this, 54);
         FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(iconSize, iconSize);
         ip.gravity = Gravity.CENTER;
         powerIcon.setLayoutParams(ip);
         powerButton.addView(powerIcon);
         powerButton.setOnClickListener(v -> onConnectClicked());
         root.addView(powerButton);
-        Ui.space(root, this, 14);
-        powerLabel = Ui.centered(this, "اضغط للاتصال", 15, Ui.MUTED, false);
+        Ui.space(root, this, 10);
+        powerLabel = Ui.centered(this, "اضغط للاتصال", 14.5f, Ui.MUTED, false);
         root.addView(powerLabel);
 
         // Free servers source (VPN Gate). Tapping the card makes it the
@@ -118,25 +135,32 @@ public class MainActivity extends Activity {
         LinearLayout freeRow = Ui.row(this);
         freeFlagSlot = Ui.column(this);
         freeFlagSlot.setGravity(Gravity.CENTER);
+        freeFlagSlot.setLayoutParams(new LinearLayout.LayoutParams(
+                Ui.dp(this, 56), ViewGroup.LayoutParams.WRAP_CONTENT));
         freeRow.addView(freeFlagSlot);
         Ui.spaceH(freeRow, this, 12);
         LinearLayout freeTexts = Ui.column(this);
         LinearLayout freeTitleRow = Ui.row(this);
-        freeTitleRow.addView(Ui.text(this, "سيرفرات مجانية — VPN Gate", 16, Ui.INK, true));
-        Ui.spaceH(freeTitleRow, this, 8);
-        freeCheck = Ui.badge(this, "المصدر الحالي", Ui.GREEN_TINT, Ui.GREEN);
+        TextView freeTitle = Ui.text(this, "سيرفرات مجانية", 15.5f, Ui.INK, true);
+        freeTitle.setSingleLine(true);
+        freeTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        freeTitleRow.addView(freeTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Ui.spaceH(freeTitleRow, this, 6);
+        freeCheck = Ui.badge(this, "الحالي", Ui.GREEN_TINT, Ui.GREEN);
         freeTitleRow.addView(freeCheck);
         freeTexts.addView(freeTitleRow);
-        freeServerText = Ui.text(this, "", 13, Ui.MUTED, false);
+        freeServerText = Ui.text(this, "", 12.5f, Ui.MUTED, false);
+        freeServerText.setMaxLines(2);
+        freeServerText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         freeTexts.addView(freeServerText);
         freeRow.addView(freeTexts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView freeChange = Ui.text(this, "تغيير", 14, Ui.GREEN, true);
-        freeChange.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-        freeChange.setOnClickListener(v ->
-                startActivity(new Intent(this, ServersActivity.class)));
-        freeRow.addView(freeChange);
-        freeCard.addView(freeRow);
+        freeRow.addView(changeButton(v ->
+                startActivity(new Intent(this, ServersActivity.class))));
+        freeCard.addView(freeRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         freeCard.setOnClickListener(v -> {
             if (VpnGateClient.hasSelected(this)) {
                 ConnectionSource.set(this, ConnectionSource.VPN_GATE);
@@ -145,32 +169,40 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, ServersActivity.class));
             }
         });
-        Ui.space(root, this, 20);
+        Ui.space(root, this, 8);
         root.addView(freeCard);
 
-        // Own WireGuard config source. Tapping the card makes it the
-        // current source; the change button opens the import screen.
+        // Own WireGuard config source.
         ownCard = Ui.card(this);
         LinearLayout ownRow = Ui.row(this);
-        ownRow.addView(Ui.icon(this, R.drawable.ic_lock, Ui.MUTED, 26));
+        LinearLayout ownIconSlot = Ui.column(this);
+        ownIconSlot.setGravity(Gravity.CENTER);
+        ownIconSlot.setLayoutParams(new LinearLayout.LayoutParams(
+                Ui.dp(this, 56), ViewGroup.LayoutParams.WRAP_CONTENT));
+        ownIconSlot.addView(Ui.icon(this, R.drawable.ic_lock, Ui.MUTED, 26));
+        ownRow.addView(ownIconSlot);
         Ui.spaceH(ownRow, this, 12);
         LinearLayout ownTexts = Ui.column(this);
         LinearLayout ownTitleRow = Ui.row(this);
-        ownTitleRow.addView(Ui.text(this, "إعدادي الخاص (WireGuard)", 16, Ui.INK, true));
-        Ui.spaceH(ownTitleRow, this, 8);
-        ownCheck = Ui.badge(this, "المصدر الحالي", Ui.GREEN_TINT, Ui.GREEN);
+        TextView ownTitle = Ui.text(this, "إعدادي الخاص", 15.5f, Ui.INK, true);
+        ownTitle.setSingleLine(true);
+        ownTitleRow.addView(ownTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Ui.spaceH(ownTitleRow, this, 6);
+        ownCheck = Ui.badge(this, "الحالي", Ui.GREEN_TINT, Ui.GREEN);
         ownTitleRow.addView(ownCheck);
         ownTexts.addView(ownTitleRow);
-        sourceText = Ui.text(this, "", 13, Ui.MUTED, false);
+        sourceText = Ui.text(this, "", 12.5f, Ui.MUTED, false);
+        sourceText.setMaxLines(2);
+        sourceText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         ownTexts.addView(sourceText);
         ownRow.addView(ownTexts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView ownChange = Ui.text(this, "تغيير", 14, Ui.GREEN, true);
-        ownChange.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-        ownChange.setOnClickListener(v ->
-                startActivity(new Intent(this, ImportActivity.class)));
-        ownRow.addView(ownChange);
-        ownCard.addView(ownRow);
+        ownRow.addView(changeButton(v ->
+                startActivity(new Intent(this, ImportActivity.class))));
+        ownCard.addView(ownRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         ownCard.setOnClickListener(v -> {
             if (ConfigStore.hasConfig(this)) {
                 ConnectionSource.set(this, ConnectionSource.OWN);
@@ -184,42 +216,59 @@ public class MainActivity extends Activity {
         // Quota.
         LinearLayout quotaCard = Ui.card(this);
         LinearLayout quotaRow = Ui.row(this);
-        quotaRow.addView(Ui.text(this, "حصتك المجانية اليوم", 14, Ui.MUTED, false),
+        quotaRow.addView(Ui.text(this, "حصتك المجانية اليوم", 13.5f, Ui.MUTED, false),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        quotaText = Ui.number(this, "", 16, Ui.INK, true);
+        quotaText = Ui.number(this, "", 15.5f, Ui.INK, true);
         quotaRow.addView(quotaText);
         quotaCard.addView(quotaRow);
         quotaBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         quotaBar.setMax(1000);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 6));
-        barLp.topMargin = Ui.dp(this, 12);
+        barLp.topMargin = Ui.dp(this, 10);
         quotaBar.setLayoutParams(barLp);
         quotaCard.addView(quotaBar);
-        quotaSubText = Ui.text(this, "", 13, Ui.FAINT, false);
+        quotaSubText = Ui.text(this, "", 12f, Ui.FAINT, false);
+        quotaSubText.setSingleLine(true);
+        quotaSubText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = Ui.dp(this, 10);
+        subLp.topMargin = Ui.dp(this, 8);
         quotaSubText.setLayoutParams(subLp);
         quotaCard.addView(quotaSubText);
         root.addView(quotaCard);
+
+        // Flexible spacer absorbs extra height; cards never stretch.
+        View spacer = new View(this);
+        root.addView(spacer, new LinearLayout.LayoutParams(
+                1, Ui.dp(this, 10), 1f));
 
         adButton = Ui.secondaryButton(this, "شاهد إعلان واحصل على +30MB");
         adButton.setOnClickListener(v -> onWatchAdClicked());
         root.addView(adButton);
 
-        setContentView(Ui.screen(this, "SudaVPN", false, Ui.NAV_HOME, root));
+        setContentView(Ui.screenFixed(this, "SudaVPN", Ui.NAV_HOME, root));
+    }
+
+    private TextView changeButton(View.OnClickListener click) {
+        TextView change = Ui.text(this, "تغيير", 14, Ui.GREEN, true);
+        change.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+        change.setOnClickListener(click);
+        return change;
     }
 
     private void refresh() {
         boolean connected = session.isConnected() || ovpn.isConnected();
-        boolean connecting = session.isConnecting() || ovpn.isConnecting();
+        boolean connecting = session.isConnecting() || ovpn.isConnecting()
+                || preparingServers;
 
         boolean vpnGateSource = ConnectionSource.isVpnGate(this);
         String selected = VpnGateClient.selectedLabel(this);
         statusText.setText(connecting ? "جارٍ الاتصال" : connected ? "متصل" : "غير متصل");
         statusText.setTextColor(connected ? Ui.GREEN : Ui.INK);
-        statusSubText.setText(connecting ? "يتم إنشاء النفق المشفر…"
+        statusSubText.setText(preparingServers ? "جارٍ تجهيز قائمة السيرفرات…"
+                : ovpn.isConnecting() ? ovpn.connectingLabel()
+                : connecting ? "يتم إنشاء النفق المشفر…"
                 : connected ? "اتصالك يمر عبر النفق المشفر"
                 : vpnGateSource
                         ? (selected != null
@@ -228,7 +277,7 @@ public class MainActivity extends Activity {
                         : (ConfigStore.hasConfig(this)
                                 ? "جاهز للاتصال بإعدادك الخاص"
                                 : "استورد إعدادك الخاص أولاً"));
-        powerLabel.setText(connecting ? "جارٍ الاتصال…"
+        powerLabel.setText(connecting ? "اضغط للإلغاء"
                 : connected ? "اضغط لقطع الاتصال" : "اضغط للاتصال");
 
         GradientDrawable bg = new GradientDrawable();
@@ -237,7 +286,6 @@ public class MainActivity extends Activity {
         bg.setStroke(Ui.dp(this, 2), connected ? Ui.GREEN : Ui.BORDER);
         powerButton.setBackground(bg);
         powerIcon.setColorFilter(connected ? Ui.GREEN : Ui.MUTED);
-        powerButton.setEnabled(!connecting);
         if (connecting) {
             if (pulse == null) {
                 pulse = ObjectAnimator.ofFloat(powerButton, "alpha", 1f, 0.45f);
@@ -257,15 +305,15 @@ public class MainActivity extends Activity {
         quotaText.setText(QuotaManager.formatMb(remaining) + " MB");
         quotaBar.setProgress(total > 0 ? (int) (remaining * 1000 / total) : 0);
         quotaSubText.setText("استخدمت " + QuotaManager.formatMb(used) + " من "
-                + QuotaManager.formatMb(total) + " MB اليوم • إعلانات اليوم: "
-                + QuotaManager.adsToday(this) + " من " + QuotaManager.MAX_ADS_PER_DAY);
+                + QuotaManager.formatMb(total) + " MB • إعلانات اليوم: "
+                + QuotaManager.adsToday(this) + "/" + QuotaManager.MAX_ADS_PER_DAY);
 
         sourceText.setText(ConfigStore.hasConfig(this)
-                ? "يوجد إعداد محفوظ وجاهز للاتصال"
+                ? "إعداد WireGuard محفوظ وجاهز للاتصال"
                 : "استورد إعداد WireGuard الخاص بك");
         freeServerText.setText(selected != null
-                ? "المختار: " + selected
-                : "بدون حد بيانات، اختر دولة واتصل");
+                ? "VPN Gate • " + selected
+                : "VPN Gate • بدون حد بيانات، اختر دولة واتصل");
         freeCard.setBackground(Ui.sourceCardBg(this, vpnGateSource));
         ownCard.setBackground(Ui.sourceCardBg(this, !vpnGateSource));
         freeCheck.setVisibility(vpnGateSource ? View.VISIBLE : View.GONE);
@@ -273,7 +321,7 @@ public class MainActivity extends Activity {
         freeFlagSlot.removeAllViews();
         if (VpnGateClient.selectedCode(this) != null) {
             freeFlagSlot.addView(FlagLoader.flagView(
-                    this, VpnGateClient.selectedCode(this), 46));
+                    this, VpnGateClient.selectedCode(this), 52));
         } else {
             freeFlagSlot.addView(Ui.icon(this, R.drawable.ic_globe, Ui.GREEN, 26));
         }
@@ -285,6 +333,11 @@ public class MainActivity extends Activity {
     }
 
     private void onConnectClicked() {
+        if (preparingServers) {
+            preparingServers = false;
+            refresh();
+            return;
+        }
         if (session.isConnected() || ovpn.isActive()) {
             if (session.isConnected()) session.disconnect(false);
             if (ovpn.isActive()) ovpn.disconnect();
@@ -304,7 +357,7 @@ public class MainActivity extends Activity {
                                 + "• مشروع VPN Gate يحتفظ بسجلات اتصال لثلاثة أشهر فأكثر، "
                                 + "تشمل عنوان IP الحقيقي والوجهات، وكل سيرفر متطوع يحتفظ بسجلات حزم لأسبوعين.\n"
                                 + "• لا نعدك بالخصوصية على هذه السيرفرات، فهي لتغيير IP وتجاوز الحجب فقط.\n"
-                                + "• السرعة والاستمرار غير مضمونين.")
+                                + "• السرعة والاستمرار غير مضمونين، وقد يجرّب التطبيق سيرفرات بديلة تلقائياً عند فشل المختار.")
                         .setPositiveButton("فهمت وأوافق", (d, w) -> {
                             VpnGateClient.setDisclosureAccepted(this, true);
                             connectVpnGate();
@@ -336,8 +389,7 @@ public class MainActivity extends Activity {
     }
 
     private void connectVpnGate() {
-        String ovpnText = VpnGateClient.selectedConfigText(this);
-        if (ovpnText == null) {
+        if (VpnGateClient.selectedConfigText(this) == null) {
             // Selected before v0.3.0 stored configs: re-pick to store it.
             new AlertDialog.Builder(this)
                     .setTitle("اختر السيرفر مرة أخرى")
@@ -354,26 +406,70 @@ public class MainActivity extends Activity {
         if (prepare != null) {
             startActivityForResult(prepare, REQ_VPN_PERMISSION);
         } else {
-            startOvpnNow(ovpnText);
+            startOvpnNow();
         }
     }
 
-    private void startOvpnNow(String ovpnText) {
+    /**
+     * Selected server first, then alternatives from the live list:
+     * same country first (best score), then the best overall. The list
+     * fetch is the only wait; if it fails we still try the selected
+     * server alone.
+     */
+    private void startOvpnNow() {
         pendingOvpnConnect = false;
-        try {
-            com.tim.openvpn.configuration.OpenVPNConfig config =
-                    OpenVpnConfigFactory.fromOvpnText(
-                            VpnGateClient.selectedLabel(this), ovpnText);
-            if (session.isConnected()) session.disconnect(false);
-            ovpn.connect(config);
-        } catch (Exception e) {
-            new AlertDialog.Builder(this)
-                    .setTitle("تعذّر الاتصال")
-                    .setMessage(e.getMessage())
-                    .setPositiveButton("حسناً", null)
-                    .show();
+        if (session.isConnected()) session.disconnect(false);
+        List<VpnGateClient.Server> cached = VpnGateClient.cached();
+        if (cached != null && !cached.isEmpty()) {
+            ovpn.connect(buildCandidates(cached));
+            refresh();
+            return;
         }
+        preparingServers = true;
         refresh();
+        VpnGateClient.fetch(new VpnGateClient.Callback() {
+            @Override
+            public void onServers(List<VpnGateClient.Server> servers) {
+                if (!preparingServers) return;
+                preparingServers = false;
+                ovpn.connect(buildCandidates(servers));
+                refresh();
+            }
+
+            @Override
+            public void onError(String message) {
+                if (!preparingServers) return;
+                preparingServers = false;
+                ovpn.connect(buildCandidates(null));
+                refresh();
+            }
+        });
+    }
+
+    private List<OpenVpnSessionManager.Candidate> buildCandidates(
+            List<VpnGateClient.Server> servers) {
+        List<OpenVpnSessionManager.Candidate> candidates = new ArrayList<>();
+        String selectedHost = VpnGateClient.selectedHost(this);
+        String selectedCode = VpnGateClient.selectedCode(this);
+        candidates.add(new OpenVpnSessionManager.Candidate(
+                VpnGateClient.selectedLabel(this),
+                VpnGateClient.selectedConfigText(this), null));
+        if (servers == null) return candidates;
+        // Same country first, then best overall (list is score-sorted).
+        for (int pass = 0; pass < 2 && candidates.size() < MAX_ATTEMPTS; pass++) {
+            for (VpnGateClient.Server s : servers) {
+                if (candidates.size() >= MAX_ATTEMPTS) break;
+                if (s.host.equals(selectedHost)) continue;
+                boolean sameCountry = selectedCode != null
+                        && selectedCode.equalsIgnoreCase(s.countryCode);
+                if ((pass == 0) != sameCountry) continue;
+                String config = VpnGateClient.configText(s);
+                if (config == null) continue;
+                candidates.add(new OpenVpnSessionManager.Candidate(
+                        VpnGateClient.label(s), config, s));
+            }
+        }
+        return candidates;
     }
 
     private void requestVpnPermissionThenConnect() {
@@ -414,8 +510,7 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_VPN_PERMISSION) {
             if (resultCode == RESULT_OK) {
                 if (pendingOvpnConnect) {
-                    String ovpnText = VpnGateClient.selectedConfigText(this);
-                    if (ovpnText != null) startOvpnNow(ovpnText);
+                    startOvpnNow();
                 } else {
                     connectNow();
                 }

@@ -40,23 +40,32 @@ final class FlagLoader {
 
     private FlagLoader() {}
 
-    /** Flag in a clean rounded frame with the country code under it. */
+    /**
+     * Whole flag in a bordered 4:3 rounded rectangle with the country
+     * code under it. FIT_CENTER (never crop) plus a visible border, so
+     * mostly-white flags (Japan) still read as a flag on a white card
+     * instead of a floating red disc (phone screenshot 2026-12-17).
+     */
     static View flagView(Activity a, String countryCode, int widthDp) {
         String code = countryCode == null ? "" : countryCode.trim().toLowerCase(Locale.ROOT);
         int w = Ui.dp(a, widthDp);
-        int h = Math.round(w * 0.72f);
+        int h = Math.round(w * 0.75f);
 
         LinearLayout wrap = Ui.column(a);
         wrap.setGravity(Gravity.CENTER_HORIZONTAL);
 
         FrameLayout frame = new FrameLayout(a);
-        frame.setBackground(Ui.rounded(a, Ui.SURFACE_2, 8));
+        android.graphics.drawable.GradientDrawable frameBg =
+                Ui.rounded(a, Ui.SURFACE, 6);
+        frameBg.setStroke(Math.max(1, Ui.dp(a, 1)),
+                android.graphics.Color.parseColor("#B9C8BB"));
+        frame.setBackground(frameBg);
         frame.setClipToOutline(true);
         frame.setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(),
-                        Ui.dp(a, 8));
+                        Ui.dp(a, 6));
             }
         });
         ImageView fallback = new ImageView(a);
@@ -69,7 +78,7 @@ final class FlagLoader {
         frame.addView(fallback);
 
         ImageView flag = new ImageView(a);
-        flag.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        flag.setScaleType(ImageView.ScaleType.FIT_CENTER);
         flag.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -119,7 +128,7 @@ final class FlagLoader {
                     "https://flagcdn.com/w80/" + code + ".png").openConnection();
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(15_000);
-            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.0 (Android)");
+            conn.setRequestProperty("User-Agent", "SudaVPN/0.3.1 (Android)");
             if (conn.getResponseCode() != 200) {
                 conn.disconnect();
                 return null;

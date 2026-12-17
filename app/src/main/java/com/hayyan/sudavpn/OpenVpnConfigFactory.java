@@ -2,15 +2,31 @@ package com.hayyan.sudavpn;
 
 import com.tim.openvpn.configuration.OpenVPNConfig;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Builds an OpenVPNConfig from a decoded VPN Gate .ovpn text.
- * The library's own OpenVPNConfigParser crashes on configs without a
- * <tls-crypt> block (all VPN Gate configs), so we parse the fields
- * ourselves: remote host/port/proto, cipher, auth, and the embedded
- * <ca>/<cert>/<key> blocks. Pure Java so it can be unit-tested off-device.
+ *
+ * Why the config text is normalized (diagnosed 2026-12-17 from a live
+ * VPN Gate sample and the engine library sources):
+ * - VPN Gate configs ship `cipher AES-128-CBC` + `data-ciphers
+ *   AES-128-CBC`. The bundled OpenVPN3 core is started by the library
+ *   with enableLegacyAlgorithms=false and non-preferred data-channel
+ *   algorithms off, so it refuses CBC for the data channel
+ *   ("bad cipher for data channel use"). Recent SoftEther servers
+ *   (4.44+, 2025) support AEAD ciphers for OpenVPN, so we strip the
+ *   CBC directives and offer AEAD only; servers too old for AEAD fail
+ *   this attempt and the failover tries the next server.
+ * - The config contains a bare `auth-user-pass` with no credentials
+ *   and the library never calls provide_creds(). VPN Gate's public
+ *   credentials are username "vpn" / password "vpn" (vpngate.net),
+ *   embedded inline, which the OpenVPN3 core reads as embedded creds.
+ * - Retry directives are tightened so a dead volunteer server fails
+ *   in seconds and failover can move on, instead of the core
+ *   restarting the same server for a minute.
+ * Certificates and all other directives are kept exactly as served.
  */
 final class OpenVpnConfigFactory {
     private OpenVpnConfigFactory() {}
@@ -22,10 +38,19 @@ final class OpenVpnConfigFactory {
         String host = null;
         Integer port = null;
         String proto = "tcp";
-        String cipher = "AES-128-CBC";
         String auth = "SHA1";
+        boolean inBlock = false;
         for (String raw : ovpn.split("\\R")) {
             String line = raw.trim();
+            if (line.startsWith("<") && !line.startsWith("</")) {
+                inBlock = true;
+                continue;
+            }
+            if (line.startsWith("</")) {
+                inBlock = false;
+                continue;
+            }
+            if (inBlock) continue;
             if (line.startsWith("remote ")) {
                 String[] parts = line.split("\\s+");
                 if (parts.length >= 2) host = parts[1];
@@ -39,8 +64,6 @@ final class OpenVpnConfigFactory {
                 if (parts.length >= 4) proto = parts[3];
             } else if (line.startsWith("proto ")) {
                 proto = line.substring(6).trim();
-            } else if (line.startsWith("cipher ")) {
-                cipher = line.substring(7).trim();
             } else if (line.startsWith("auth ")) {
                 auth = line.substring(5).trim();
             }
@@ -48,7 +71,7 @@ final class OpenVpnConfigFactory {
         if (host == null || host.isEmpty() || port == null) {
             throw new IllegalArgumentException("إعداد السيرفر ناقص: لا يوجد عنوان اتصال");
         }
-        String type = proto.toLowerCase(java.util.Locale.ROOT).startsWith("udp")
+        String type = proto.toLowerCase(Locale.ROOT).startsWith("udp")
                 ? "udp" : "tcp";
         String ca = block(ovpn, "ca");
         String cert = block(ovpn, "cert");
@@ -57,9 +80,63 @@ final class OpenVpnConfigFactory {
         if (ca.isEmpty()) {
             throw new IllegalArgumentException("إعداد السيرفر ناقص: لا توجد شهادة CA");
         }
+        // The service uses `configuration` verbatim when present
+        // (OpenVPNService: conf.configuration ?: conf.buildConfig()),
+        // so the normalized text is what the core actually runs.
         return new OpenVPNConfig(
-                name, host, port, type, cipher, auth,
-                ca, key, cert, tlsCrypt, ovpn);
+                name, host, port, type, "CHACHA20-POLY1305", auth,
+                ca, key, cert, tlsCrypt, normalize(ovpn));
+    }
+
+    /** Pure text transform; unit-testable off-device. */
+    static String normalize(String ovpn) {
+        StringBuilder out = new StringBuilder();
+        boolean inBlock = false;
+        boolean skipBlock = false;
+        for (String raw : ovpn.split("\\R")) {
+            String line = raw.trim();
+            String lower = line.toLowerCase(Locale.ROOT);
+            if (!inBlock && lower.startsWith("<") && !lower.startsWith("</")) {
+                inBlock = true;
+                // Embedded credentials are re-added below with the
+                // public VPN Gate username/password.
+                skipBlock = lower.startsWith("<auth-user-pass>");
+                if (!skipBlock) out.append(raw).append('\n');
+                continue;
+            }
+            if (inBlock) {
+                if (lower.startsWith("</")) {
+                    inBlock = false;
+                    if (!skipBlock) out.append(raw).append('\n');
+                    skipBlock = false;
+                } else if (!skipBlock) {
+                    out.append(raw).append('\n');
+                }
+                continue;
+            }
+            if (isDroppedDirective(lower)) continue;
+            out.append(raw).append('\n');
+        }
+        out.append("verb 4\n");
+        out.append("cipher CHACHA20-POLY1305\n");
+        out.append("data-ciphers CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM\n");
+        out.append("connect-retry 1 5\n");
+        out.append("connect-retry-max 1\n");
+        out.append("resolv-retry 5\n");
+        out.append("<auth-user-pass>\nvpn\nvpn\n</auth-user-pass>\n");
+        return out.toString();
+    }
+
+    private static boolean isDroppedDirective(String lowerTrimmed) {
+        String[] dropped = {
+                "cipher ", "cipher\t", "data-ciphers", "keysize",
+                "connect-retry", "resolv-retry", "auth-user-pass",
+                "verb ", "verb\t"
+        };
+        for (String d : dropped) {
+            if (lowerTrimmed.startsWith(d)) return true;
+        }
+        return lowerTrimmed.equals("verb");
     }
 
     /** Returns the whole <tag>...</tag> block, or "" when absent. */

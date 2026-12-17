@@ -27,6 +27,7 @@ final class VpnGateClient {
     static final String LIST_URL = "https://www.vpngate.net/api/iphone/";
     private static final String PREFS = "sudavpn_vpngate";
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static volatile List<Server> cache;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private VpnGateClient() {}
@@ -64,6 +65,7 @@ final class VpnGateClient {
         EXECUTOR.execute(() -> {
             try {
                 List<Server> servers = fetchBlocking();
+                cache = servers;
                 MAIN.post(() -> callback.onServers(servers));
             } catch (Exception e) {
                 String msg = e.getMessage() != null ? e.getMessage() : "خطأ غير معروف";
@@ -76,7 +78,7 @@ final class VpnGateClient {
         HttpURLConnection conn = (HttpURLConnection) new URL(LIST_URL).openConnection();
         conn.setConnectTimeout(20_000);
         conn.setReadTimeout(60_000);
-        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.0 (Android; VPN Gate client)");
+        conn.setRequestProperty("User-Agent", "SudaVPN/0.3.1 (Android; VPN Gate client)");
         conn.setRequestProperty("Accept", "text/csv, text/plain");
         int code = conn.getResponseCode();
         if (code != 200) throw new Exception("رد الخادم برمز " + code);
@@ -127,6 +129,29 @@ final class VpnGateClient {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    /** Last fetched list (score-sorted), or null if never fetched. */
+    static List<Server> cached() {
+        return cache;
+    }
+
+    /** Decoded .ovpn text of a list server, or null. */
+    static String configText(Server s) {
+        if (s == null || s.configBase64 == null || s.configBase64.isEmpty()) {
+            return null;
+        }
+        try {
+            byte[] bytes = android.util.Base64.decode(
+                    s.configBase64, android.util.Base64.DEFAULT);
+            return new String(bytes, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String label(Server s) {
+        return s.country + " (" + s.countryCode + ") • " + s.host;
     }
 
     // ---- Selected server + disclosure consent (local only) ----

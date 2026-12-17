@@ -90,6 +90,25 @@ final class Ui {
         return root;
     }
 
+    /**
+     * Fixed-height screen without scrolling (home): content gets the
+     * exact space between top bar and bottom navigation, so cards keep
+     * wrap_content height and a flexible spacer absorbs extra room
+     * instead of a card stretching (phone screenshot 2026-12-17).
+     */
+    static View screenFixed(Activity a, String title, int navTab,
+                            LinearLayout content) {
+        LinearLayout root = column(a);
+        root.setBackgroundColor(BG);
+        root.addView(topBar(a, title, false));
+        int p = dp(a, 20);
+        content.setPadding(p, dp(a, 4), p, dp(a, 12));
+        root.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        if (navTab >= 0) root.addView(bottomNav(a, navTab));
+        return root;
+    }
+
     static View topBar(Activity a, String title, boolean showBack) {
         LinearLayout bar = row(a);
         bar.setPadding(dp(a, 16), dp(a, 14), dp(a, 16), dp(a, 10));
@@ -177,11 +196,11 @@ final class Ui {
         bg.setStroke(Math.max(1, dp(a, 1)), BORDER);
         l.setBackground(bg);
         l.setElevation(dp(a, 2));
-        int p = dp(a, 16);
+        int p = dp(a, 14);
         l.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(a, 12);
+        lp.topMargin = dp(a, 10);
         l.setLayoutParams(lp);
         return l;
     }

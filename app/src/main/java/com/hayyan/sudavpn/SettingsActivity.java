@@ -35,12 +35,25 @@ public class SettingsActivity extends Activity {
                 v -> startActivity(new Intent(this, DisclosureActivity.class))));
 
         Ui.space(root, this, 24);
+        root.addView(sectionLabel("تشخيص آخر اتصال"));
+        LinearLayout diag = Ui.card(this);
+        String lastAttempt = DiagnosticsStore.load(this);
+        TextView diagText = Ui.text(this,
+                lastAttempt != null ? lastAttempt
+                        : "لا توجد محاولة اتصال VPN Gate مسجلة بعد.",
+                12.5f, Ui.MUTED, false);
+        diagText.setTypeface(android.graphics.Typeface.MONOSPACE);
+        diagText.setTextIsSelectable(true);
+        diag.addView(diagText);
+        root.addView(diag);
+
+        Ui.space(root, this, 24);
         root.addView(sectionLabel("عن التطبيق"));
         LinearLayout about = Ui.card(this);
         about.addView(Ui.text(this, "SudaVPN", 17, Ui.INK, true));
         Ui.space(about, this, 4);
         about.addView(Ui.text(this,
-                "الإصدار 0.3.0 (نسخة اختبار)\n"
+                "الإصدار 0.3.1 (نسخة اختبار)\n"
                         + "مفتوح المصدر بترخيص AGPLv3: github.com/hyyan55/sudavpn\n"
                         + "سيرفرات VPN Gate مصدرها القائمة العامة لمشروع VPN Gate الأكاديمي، "
                         + "جامعة تسوكوبا، اليابان، ويديرها متطوعون. "
